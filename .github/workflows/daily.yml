@@ -176,6 +176,12 @@ jobs:
               # 31 Oct both runs died here with \"You've hit your weekly limit · resets
               # 7pm (UTC)\" under a 'token invalid, refresh' headline — the token was
               # fine. Name the real cause so nobody rotates a working token.
+              # 24 Nov: \"Your organization has disabled Claude subscription access for
+              # Claude Code\" arrived once and was gone by the next run, on the same
+              # token. Not a dead token either.
+              if 'subscription access' in result.lower():
+                  sys.exit(f'the account refused subscription access for Claude Code — token is fine, '
+                           f'do NOT refresh it; if this repeats, check the Claude admin settings:\n{result[:300]}')
               if 'limit' in result.lower():
                   sys.exit(f'subscription usage limit reached — token is fine, do NOT refresh it; '
                            f'the next scheduled run after the reset will go through:\n{result[:300]}')

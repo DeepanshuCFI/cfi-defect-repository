@@ -61,6 +61,45 @@ def budget() -> float:
     return float(p.get("llm_budget_usd_per_day", p.get("llm_budget_usd_per_run", 2.0)))
 
 
+# Output tokens of a typical call, for sizing only (measured: 505-690 a call across
+# runs #171-#181, Nov 2026).
+TYPICAL_OUTPUT_TOKENS = 600
+
+
+def call_weight_usd(model: str | None = None) -> float:
+    """What the meter charges for ONE subscription call, near enough: the fixed
+    per-call weight plus a typical reply. 0.0 on the API backend, where a call has no
+    fixed weight and the config's own per-item figures apply. Pure given config."""
+    from pipeline import llm
+    if llm.backend() != "cli":
+        return 0.0
+    price = _prices().get(model or llm.model_for("extraction"), FALLBACK_PRICE)
+    return (llm.CLI_OVERHEAD_TOKENS * price["in"]
+            + TYPICAL_OUTPUT_TOKENS * price["out"]) / 1e6
+
+
+def adjudication_cost_per_item(proc_cfg: dict) -> float:
+    """Budget to reserve per pending verdict.
+
+    The configured figure (0.015) is what a verdict cost on the API. On the
+    subscription every call carries the fixed weight, about 0.069, so reserving 0.015
+    an item reserved a quarter of what the verdicts would be charged: with 230 pending
+    the publish check was left the 15% floor, about 89 verdicts, against about 200
+    arriving a day. Masked through Nov 2026 only because the backlog was large enough
+    to hit the 50% cap."""
+    return max(float(proc_cfg.get("adjudication_cost_per_item_usd", 0.015)), call_weight_usd())
+
+
+def affordable_calls(budget_usd: float, spent_usd: float, per_call_usd: float,
+                     ceiling: int) -> int:
+    """Upper bound on the calls the rest of today's ceiling can buy, capped at
+    `ceiling`. Pure. per_call_usd <= 0 means "no fixed weight known": the ceiling."""
+    if per_call_usd <= 0:
+        return ceiling
+    left = max(0.0, budget_usd - spent_usd)
+    return min(ceiling, int(left / per_call_usd) + 1)
+
+
 def extraction_share(pending_adjudications: int, budget_usd: float,
                      per_item_usd: float = 0.015, floor: float = 0.15,
                      cap: float = 0.5) -> float:

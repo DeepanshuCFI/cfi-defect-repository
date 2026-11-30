@@ -174,12 +174,31 @@ def park_unpublishable(cur) -> int:
     return len(ids)
 
 
-def run(limit: int = 200) -> dict:
+# A bound on rows loaded, never the thing that stops the stage: the day's ceiling does
+# that (llmcost.over). Until 30 Nov 2026 the default was a flat 200, which outlived the
+# budget it was sized for — after the ceiling was raised to ~592 calls on 20 Nov the
+# stage still judged exactly 200 a run, ~110 approved calls a day went unused, the
+# queue sat at ~3,150 and a new report waited about 16 days to publish.
+MAX_PER_RUN = 1000
+
+
+def default_limit() -> int:
+    """How many rows to load when the caller names no limit: what the rest of today's
+    ceiling can buy (an upper bound, so the budget stop is always what ends the
+    stage), and never more than MAX_PER_RUN."""
+    from pipeline import llmcost
+    return llmcost.affordable_calls(llmcost.budget(), llmcost.spent(),
+                                    llmcost.call_weight_usd() * 0.85, MAX_PER_RUN)
+
+
+def run(limit: int | None = None) -> dict:
     """Apply mode: adjudicate the queue, apply decide(), audit-log every action."""
     import json as _json
 
     from pipeline import configload
     from pipeline.db import connect
+    if limit is None:
+        limit = default_limit()
     stats = {"reviewed": 0, "auto_published": 0, "rejected": 0, "machine_ok": 0,
              "left_for_human": 0, "archived": 0, "errors": 0, "parked_unpublishable": 0,
              "stopped_reason": None}      # why the loop ended early, if it did
