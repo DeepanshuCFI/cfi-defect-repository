@@ -572,8 +572,9 @@ def limit_canary(stage_name: str) -> str:
     from pipeline import llm
     if llm.backend() == "cli":
         return (f"{stage_name} stopped early: the Claude subscription refused calls "
-                "(usage limit, or a network block that outlasted the retries). The "
-                "token is fine — do NOT refresh it. Unfinished items resume next run")
+                "(usage limit, subscription access refused for the account, or a network "
+                "block that outlasted the retries). The token is fine — do NOT refresh "
+                "it. Unfinished items resume next run")
     return (f"{stage_name} stopped early: Anthropic monthly spend limit was hit — "
             "raise the console limit or the pipeline stalls until month end")
 
@@ -749,7 +750,7 @@ def cmd_process(args) -> dict:
             ext_share = llmcost.extraction_share(
                 pending_adj + int(proc_cfg.get("adjudication_new_allowance", 30)),
                 llmcost.budget(),
-                float(proc_cfg.get("adjudication_cost_per_item_usd", 0.015)),
+                llmcost.adjudication_cost_per_item(proc_cfg),
                 float(proc_cfg.get("adjudication_reserve_floor", 0.15)),
                 float(proc_cfg.get("adjudication_reserve_cap", 0.5)))
             print(f"  budget split: {pending_adj} adjudications pending -> extraction "

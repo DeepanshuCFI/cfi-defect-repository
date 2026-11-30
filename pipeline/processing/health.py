@@ -271,13 +271,20 @@ def collect_checks(current: dict | None = None) -> list[tuple[str, bool, str]]:
         if isinstance(p_now, dict):
             read7 += sum(int(p_now.get(k) or 0)
                          for k in ("extracted", "extracted_light", "irrelevant"))
-        cur.execute("""select count(*) from incident i
-                       where i.verification_status in ('auto_published', 'reviewed', 'verified')
-                         and i.created_at >= now() - interval '7 days'
+        # Numerator: records the publish check APPROVED this week, during a pipeline
+        # run. It used to count published records CREATED this week, which reads 0
+        # whenever the publish check is more than 7 days behind — every day from 23 Nov
+        # 2026, while about 150 records a run were being published (the same mistake
+        # as 14 Nov, one stage later: a cohort window shorter than the lag). Tying the
+        # verdict to a run window still keeps a one-off backlog burn out of it.
+        cur.execute("""select count(*) from review_action ra
+                       where ra.entity_type = 'incident'
+                         and ra.reviewer = 'pipeline:auto_review' and ra.action = 'approve'
+                         and ra.created_at >= now() - interval '7 days'
                          and exists (select 1 from pipeline_run pr
                                      where pr.started_at >= now() - interval '7 days'
-                                       and i.created_at >= pr.started_at
-                                       and i.created_at <= coalesce(pr.finished_at, now()))""")
+                                       and ra.created_at >= pr.started_at
+                                       and ra.created_at <= coalesce(pr.finished_at, now()))""")
         pins7 = int(cur.fetchone()[0])
         y = yield_per_1000(pins7, read7) if read7 >= cfg["min_read_for_yield_7d"] else None
         out.append(("yield_7d", y is None or y >= cfg["min_yield_per_1000_read_7d"],

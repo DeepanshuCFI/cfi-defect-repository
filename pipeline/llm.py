@@ -133,7 +133,15 @@ _RATE_LIMIT = re.compile(
     # "You've hit your session limit", "You've hit your weekly limit · resets 7pm
     # (UTC)". None of the phrases above match it, so for three days every call was
     # refused, WARN'd per article, and the run stayed green.
-    r"hit your [a-z0-9 \-]{0,30}limit|limit\W{0,6}resets|out of (extra )?usage",
+    r"hit your [a-z0-9 \-]{0,30}limit|limit\W{0,6}resets|out of (extra )?usage|"
+    # 24 Nov 2026, verbatim: "Your organization has disabled Claude subscription
+    # access for Claude Code · Use an Anthropic API key instead, or ask your admin to
+    # enable access". One run was refused this way and the next passed on the same
+    # token. It is the account refusing, not the article and not the credential, so
+    # it stops the stage like a usage limit. Unclassified it would be a per-item
+    # failure, and a run that met it mid-stage would mark every article it tried
+    # 'failed' — the top of the queue, lost.
+    r"disabled claude subscription access|subscription access for claude code",
     re.I)
 # A refusal by the network path, not by the model's account. Checked FIRST: the CLI
 # wraps a Cloudflare challenge page as "Failed to authenticate … 403", which would
