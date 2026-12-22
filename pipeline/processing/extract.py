@@ -18,6 +18,8 @@ extraction price.
 """
 import json
 import re
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 from pipeline.settings import CONFIG_DIR
 
@@ -139,13 +141,65 @@ def validate_snippets(result: dict, article_text: str) -> tuple[dict, list[str]]
     return result, dropped
 
 
-def _content(title: str | None, text: str, published_at: str | None) -> str:
-    pub = f"ARTICLE PUBLISHED: {published_at}\n" if published_at else ""
-    return (f"{pub}TITLE: {title or '(none)'}\n\nARTICLE:\n{text[:7000]}\n\n"
-            "Resolve relative dates (e.g. 'on Friday', 'yesterday', weekday names "
-            "with no year) against the published date above. If the article "
-            "clearly reports an OLD crash (an anniversary/retrospective), keep the "
-            "old date. If no date is derivable, use null.")
+IST = timezone(timedelta(hours=5, minutes=30))
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def published_day(published_at) -> date | None:
+    """The calendar day in India an article was published, or None if unreadable.
+
+    source_article.published_at is a timestamp, but most values are a bare date
+    stored as midnight UTC. Midnight UTC is 05:30 in India on the same date, so
+    reading every value in Indian time gives the right day for both kinds."""
+    if not published_at:
+        return None
+    if isinstance(published_at, datetime):
+        dt = published_at
+    elif isinstance(published_at, date):
+        return published_at
+    else:
+        raw = str(published_at).strip()
+        dt = None
+        for parse in (datetime.fromisoformat,
+                      lambda v: datetime.strptime(v, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+                      parsedate_to_datetime):
+            try:
+                dt = parse(raw)
+                break
+            except (TypeError, ValueError):
+                continue
+        if dt is None:
+            return None
+    return dt.astimezone(IST).date() if dt.tzinfo else dt.date()
+
+
+def published_line(published_at) -> str:
+    """Date and weekday only. A clock time here once made the model date a crash on
+    "Friday evening" a week early, because the article was stamped Friday 00:00."""
+    if not published_at:
+        return ""
+    day = published_day(published_at)
+    if day is None:
+        return f"ARTICLE PUBLISHED: {published_at}\n"
+    return f"ARTICLE PUBLISHED: {day.isoformat()} ({WEEKDAYS[day.weekday()]})\n"
+
+
+DATE_RULES = (
+    "Resolve relative dates (e.g. 'on Friday', 'yesterday', 'last night', weekday "
+    "names with no year) against the published date above. Only the publication "
+    "day is known, not the time, so the crash can be the publication day itself: "
+    "a weekday name means the most recent such day on or before the publication "
+    "date, and if it is the publication day's own weekday, use the publication "
+    "date, not a week earlier. A day and month with no year means the latest such "
+    "date that is not after publication. The crash date is never after the "
+    "publication date. If the article clearly reports an OLD crash (an "
+    "anniversary/retrospective), keep the old date. If no date is derivable, use "
+    "null.")
+
+
+def _content(title: str | None, text: str, published_at=None) -> str:
+    return (f"{published_line(published_at)}TITLE: {title or '(none)'}\n\n"
+            f"ARTICLE:\n{text[:7000]}\n\n{DATE_RULES}")
 
 
 def extract(title: str | None, text: str,
