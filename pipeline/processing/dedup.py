@@ -6,6 +6,10 @@ Undated or ungeocoded incidents never auto-merge (too risky — reviewer can mer
 
 Merge keeps the higher-extraction-confidence incident as canonical, moves sources and
 defects across (deduped by type, max confidence), and audit-logs to review_action.
+
+Kept apart: a review_action row with action 'split' and after_json.keep_apart_from
+says two incidents were un-merged on purpose. The match rule cannot tell them apart
+(same day, same town), so such a pair is never offered for merging again.
 """
 import json
 from datetime import date
@@ -31,6 +35,26 @@ def is_same_crash(a: dict, b: dict, dist_m: float, spatial_window_m: float = 100
     return True
 
 
+def kept_apart(conn) -> set[frozenset]:
+    """Pairs un-merged on purpose: {frozenset({id_a, id_b}), ...}."""
+    with conn.cursor() as cur:
+        cur.execute("""
+          select entity_id, after_json->>'keep_apart_from' from review_action
+          where entity_type = 'incident' and action = 'split'
+            and jsonb_exists(after_json, 'keep_apart_from')""")
+        out = set()
+        for a, b in cur.fetchall():
+            try:
+                out.add(frozenset((int(a), int(b))))
+            except (TypeError, ValueError):
+                continue                        # a marker we cannot read blocks nothing
+        return out
+
+
+def drop_kept_apart(pairs: list[tuple], apart: set[frozenset]) -> list[tuple]:
+    return [p for p in pairs if frozenset(p[:2]) not in apart]
+
+
 def find_pairs(conn) -> list[tuple[int, int, float]]:
     """Candidate (keep_id, merge_id, dist_m) pairs, keep = higher confidence."""
     cfg = configload.settings()["dedup"]
@@ -53,7 +77,7 @@ def find_pairs(conn) -> list[tuple[int, int, float]]:
             if is_same_crash(a, b, dist, cfg["spatial_window_m"], cfg["date_window_days"]):
                 keep, merge = (ida, idb) if (ca or 0) >= (cb or 0) else (idb, ida)
                 out.append((keep, merge, dist))
-        return out
+    return drop_kept_apart(out, kept_apart(conn))
 
 
 def merge_incident(conn, keep_id: int, merge_id: int) -> None:
