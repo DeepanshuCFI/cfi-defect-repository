@@ -252,14 +252,7 @@ def cmd_submit_extraction(args) -> None:
             text = a.get("clean_text") or ""
             light = (kind == "crash") and tiered
             n_light += light
-            pub = a.get("published_at")
-            pub_line = f"ARTICLE PUBLISHED: {pub}\n" if pub else ""
-            content = (f"{pub_line}TITLE: {_title(text)}\n\nARTICLE:\n{text[:7000]}\n\n"
-                       "Resolve relative dates (e.g. 'on Friday', 'yesterday', weekday "
-                       "names with no year) against the published date above. If the "
-                       "article clearly reports an OLD crash (an anniversary/"
-                       "retrospective), keep the old date. If no date is derivable, "
-                       "use null.")
+            content = ex._content(_title(text), text, a.get("published_at"))
             tool = ex.build_tool()
             requests.append({
                 "custom_id": f"ext-{aid_s}-{'l' if light else 'f'}",
