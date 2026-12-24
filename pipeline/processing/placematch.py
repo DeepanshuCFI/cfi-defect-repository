@@ -51,6 +51,8 @@ from typing import NamedTuple
 GENERIC = frozenset("""
 road rd roads marg path street st lane gali galli highway expressway bypass byepass
 service link main mains new old upper lower north south east west central
+northeast northwest southeast southwest interchange tunnel signal red light metro
+park garden gardens enclave extension extn complex society apartment apartments
 national state district dist tehsil tahsil taluk taluka block mandal subdivision
 village villages gram gaon gaun panchayat city town township area areas locality zone
 ward sector phase colony nagar vihar puram mohalla mohallah basti tola

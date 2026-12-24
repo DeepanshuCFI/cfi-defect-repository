@@ -104,7 +104,7 @@ _DELHI_AREAS = {
     "central delhi": {"central delhi", "new delhi", "north delhi"},
     "central north delhi": {"north delhi", "north west delhi", "central delhi"},
     "old delhi": {"central delhi", "north delhi"},
-    "north delhi": {"north delhi", "north west delhi", "central delhi"},
+    "north delhi": {"north delhi", "north west delhi", "north east delhi", "central delhi"},
     "outer north delhi": {"north delhi", "north west delhi", "west delhi"},
     "outer delhi": {"north delhi", "north west delhi", "west delhi", "south west delhi"},
     "rohini": {"north west delhi", "north delhi"},
@@ -118,15 +118,28 @@ _DELHI_AREAS = {
     "dwarka": {"south west delhi", "west delhi"},
     "west delhi": {"west delhi", "south west delhi", "north west delhi"},
 }
+_COMPASS = re.compile(r"\b(north|south)(east|west)\b")      # "Southeast Delhi" -> "south east delhi"
 _DELHI_GEOCODER_DISTRICTS = frozenset({"new delhi"}).union(*_DELHI_AREAS.values())
+
+
+# Delhi has a Dwarka and a Ghazipur of its own, both big. They are weak evidence only
+# where the word can mean the district in Gujarat or Uttar Pradesh.
+_DELHI_OWN_NAMES = frozenset({"dwarka", "ghazipur"})
+
+
+def _other_towns(admin_state: str | None) -> frozenset:
+    towns = _district_towns()
+    return towns - _DELHI_OWN_NAMES if admin_state and _state_ok("Delhi", admin_state) else towns
 
 
 def _delhi_district_ok(got: str, exp: str) -> bool:
     """Both names lower-case, any ' district' suffix already gone."""
-    got, exp = (" ".join(x.replace("-", " ").split()) for x in (got, exp))
+    got, exp = (_COMPASS.sub(r"\1 \2", " ".join(x.replace("-", " ").split())) for x in (got, exp))
     if got not in _DELHI_GEOCODER_DISTRICTS:
         return False
-    return exp in _DELHI_WHOLE_CITY or got in _DELHI_AREAS.get(exp, ())
+    # "North West" alone, as papers write it, is the Delhi district: the hit is in Delhi
+    return exp in _DELHI_WHOLE_CITY or got in (
+        _DELHI_AREAS.get(exp) or _DELHI_AREAS.get(f"{exp} delhi") or ())
 
 
 def _load_cache() -> dict:
@@ -418,7 +431,7 @@ def geocode(location_text: str, road_name: str | None = None,
     # hit. Unanchored results are capped below the publish bar (fail closed).
     anchored = bool((admin_state or "").strip() or (admin_district or "").strip())
     stated = placematch.stated_names(location_text, road_name, admin_city,
-                                     admin_district, admin_state, _district_towns())
+                                     admin_district, admin_state, _other_towns(admin_state))
     highway_only = None
     for query, method, _rung_conf in _variants(location_text, road_name, admin_city,
                                                admin_district, admin_state):

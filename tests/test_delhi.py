@@ -181,7 +181,9 @@ def test_the_429_wait_is_bounded_for_the_run(monkeypatch):
     ("Old Delhi", "Central Delhi"), ("Outer North Delhi", "North West Delhi"),
     ("Outer Delhi", "West Delhi"), ("Dwarka", "South West Delhi"),
     ("South-East Delhi", "South East Delhi"), ("Shahdara", "East Delhi"),
-    ("East Delhi district", "Shahdara"), ("South Delhi", "South Delhi")])
+    ("East Delhi district", "Shahdara"), ("South Delhi", "South Delhi"),
+    ("Southeast Delhi", "South East Delhi"), ("Northwest Delhi", "North West Delhi"),
+    ("North West", "North West Delhi"), ("North Delhi", "North East Delhi")])
 def test_what_the_news_calls_an_area_matches_the_geocoder(said, got):
     assert g._district_ok(got, said)
 
@@ -194,6 +196,22 @@ def test_what_the_news_calls_an_area_matches_the_geocoder(said, got):
     ("Rohini", "Sant Kabir Nagar")])
 def test_the_wrong_side_of_the_city_is_still_rejected(said, got):
     assert not g._district_ok(got, said)
+
+
+def test_dwarka_is_a_place_in_delhi_and_a_direction_elsewhere(monkeypatch):
+    monkeypatch.setattr(g, "_district_towns", lambda: frozenset({"dwarka", "sitapur"}))
+    assert g._other_towns("Delhi") == g._other_towns("New Delhi") == {"sitapur"}
+    assert g._other_towns("Gujarat") == g._other_towns(None) == {"dwarka", "sitapur"}
+
+
+def test_a_shared_word_for_a_kind_of_place_is_not_evidence():
+    """'Maharishi Dayanand Park' was pinned to 'Mukherjee Park Extension', 8 km away."""
+    from pipeline.processing import placematch as pm
+    said = pm.stated_names("Maharishi Dayanand Park area, Keshavpuram", None, None,
+                           "North West Delhi", "Delhi")
+    hit = {"name": "Mukherjee Park Extension", "ftype": "neighborhood", "ctx": {}}
+    assert pm.evidence(said, hit) == (None, None)
+    assert pm.evidence(said, {**hit, "name": "Keshavpuram"})[0] == "locality"
 
 
 def test_the_capital_goes_by_several_state_names():
