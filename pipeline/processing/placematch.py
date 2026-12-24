@@ -186,6 +186,9 @@ def _matches(stated: frozenset, candidate: str | None) -> list[str]:
     return sorted(s for s in stated if any(similar(s, h) for h in cand))
 
 
+# "Saroop Nagar" is sometimes filed as a street. "Palam Flyover" is not a settlement: there
+# are two of them, 7 km apart.
+_SETTLEMENT = re.compile(r"\b(nagar|vihar|colony|village|gaon|enclave|puram|basti|kunj|garden)\b", re.I)
 _SIDE = re.compile(r"\b(?:outside|from|between|and|to|connecting|linking|via)\b")
 
 
@@ -208,7 +211,7 @@ def is_named_place(words: set[str], hit: dict) -> bool:
     the phrase in the hit, so Kalindi Kunj is not Kalindi Colony."""
     ftype, name = (hit.get("ftype") or "").lower(), hit.get("name") or ""
     if ftype not in ("locality", "neighborhood") and not (
-            ftype == "street" and not _ROAD_WORD.search(name)):   # "Saroop Nagar", filed as a street
+            ftype == "street" and _SETTLEMENT.search(name) and not _ROAD_WORD.search(name)):
         return False
     got = name_tokens(name)
     said = [w for w in words if any(similar(w, g) for g in got)]

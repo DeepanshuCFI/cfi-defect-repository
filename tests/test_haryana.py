@@ -119,6 +119,7 @@ def test_a_named_place_must_match_both_ways():
     assert not pm.is_named_place({"chauhan", "patti"}, hit("Chauhan Bangar"))
     assert not pm.is_named_place({"karala"}, hit("Karala Road", "street"))
     assert pm.is_named_place({"swaroop"}, hit("Saroop Nagar", "street"))
+    assert not pm.is_named_place({"palam"}, hit("Palam Flyover", "street"))
 
 
 def _far_road(monkeypatch, state):
