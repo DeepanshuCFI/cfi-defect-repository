@@ -60,6 +60,10 @@
       "same_story_states": ["Delhi", "Haryana"],
       "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi and Haryana start with it (24 Dec 2026). Adding a state that is already public changes its counts, so that needs the owner's go and a dry run first."
     },
+    "geocoding": {
+      "road_place_check_states": ["Delhi", "Haryana"],
+      "road_place_check_note": "States where a road pin must lie within 3 km of the village or neighbourhood the article names, or that place is used (geocode.ROAD_PLACE_KM). Other states keep their pins until the owner has seen a before and after."
+    },
     "ingestion": {
       "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi", "Haryana"],
       "national_share_cap": 0.1,

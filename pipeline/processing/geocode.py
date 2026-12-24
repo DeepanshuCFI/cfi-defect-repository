@@ -22,6 +22,7 @@ a persistent file cache. Mapbox cache keys are namespaced "mb|" so stale Nominat
 misses (cached None) never mask a Mapbox hit.
 """
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -410,6 +411,34 @@ def _variants(loc: str, road: str | None, city: str | None,
     return uniq
 
 
+ROAD_PLACE_KM = 3.0            # how far a road pin may lie from the place the article names
+
+
+def _km(a: dict, b: dict) -> float:
+    return (((a["lat"] - b["lat"]) * 111.0) ** 2
+            + ((a["lon"] - b["lon"]) * 111.0 * math.cos(math.radians(a["lat"]))) ** 2) ** 0.5
+
+
+def _place_check(state: str | None) -> bool:
+    from pipeline import configload
+    on = configload.settings().get("geocoding", {}).get("road_place_check_states") or []
+    return (state or "").strip().lower() in {s.lower() for s in on}
+
+
+def _named_place_hit(location: str, district: str | None, state: str | None) -> dict | None:
+    """The first village or neighbourhood the location names that the map knows, in the
+    right state and district."""
+    tail = ", ".join(x for x in (district, state) if x)
+    for phrase, words in placematch.named_places(location, district, state,
+                                                 _other_towns(state))[:3]:
+        for hit in _candidates(f"{phrase}, {tail}" if tail else phrase):
+            if (_in_india(hit["lat"], hit["lon"]) and _state_ok(hit["state"], state)
+                    and _district_ok(hit.get("district", ""), district)
+                    and placematch.is_named_place(words, hit)):
+                return hit
+    return None
+
+
 NO_PIN = {"lat": None, "lon": None, "geocode_confidence": None, "geocode_method": None,
           "geocode_qualifier": None, "display_name": None,
           "geocode_precision": None, "geocode_match": None}
@@ -455,6 +484,14 @@ def geocode(location_text: str, road_name: str | None = None,
                 # remember it, keep descending: a later rung may place the village
                 highway_only = highway_only or (hit.get("name") or word)
                 continue
+            if precision == "road" and _place_check(admin_state):
+                # A city has several Phirni Roads, and Mathura Road runs 15 km. When the
+                # article also names a neighbourhood, a road pin far from it is the wrong
+                # road or the wrong end of it (24 Dec 2026: Karala, 11 km off).
+                place = _named_place_hit(location_text, admin_district, admin_state)
+                if place and _km(place, hit) > ROAD_PLACE_KM:
+                    hit, precision, word = place, "locality", place["name"]
+                    lat, lon = hit["lat"], hit["lon"]
             conf = PRECISION_CONF[precision]
             # NOTE: geocode_method is CHECK-constrained to a controlled vocabulary — the
             # guard signal goes in geocode_qualifier, never as a method suffix (that bug

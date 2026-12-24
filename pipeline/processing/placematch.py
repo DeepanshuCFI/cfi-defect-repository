@@ -186,6 +186,36 @@ def _matches(stated: frozenset, candidate: str | None) -> list[str]:
     return sorted(s for s in stated if any(similar(s, h) for h in cand))
 
 
+_SIDE = re.compile(r"\b(?:outside|from|between|and|to|connecting|linking|via)\b")
+
+
+def named_places(location: str | None, district: str | None, state: str | None,
+                 other_towns: frozenset = frozenset()) -> list[tuple[str, set[str]]]:
+    """[(phrase, its name words)] for each place, not road, the location names, in the
+    order the article gives them. The district, state and direction words are left out."""
+    admin, out = name_tokens(state) | name_tokens(district) | {"outer", "trans"}, []
+    for part in _SEGMENT.split(_plain(location)):
+        for seg in (_SIDE.split(part) if _ROAD_WORD.search(part) else [part]):
+            words = name_tokens(seg) - admin
+            if words and not _ROAD_WORD.search(seg) and not words <= (COMMON_NAMES | other_towns):
+                out.append((" ".join(seg.split()), words))
+    return out
+
+
+def is_named_place(words: set[str], hit: dict) -> bool:
+    """Is this hit the village or neighbourhood those words name? Stricter than
+    evidence(): every word of the hit must be in the phrase, and at least two thirds of
+    the phrase in the hit, so Kalindi Kunj is not Kalindi Colony."""
+    ftype, name = (hit.get("ftype") or "").lower(), hit.get("name") or ""
+    if ftype not in ("locality", "neighborhood") and not (
+            ftype == "street" and not _ROAD_WORD.search(name)):   # "Saroop Nagar", filed as a street
+        return False
+    got = name_tokens(name)
+    said = [w for w in words if any(similar(w, g) for g in got)]
+    return bool(got) and all(any(similar(w, g) for w in words) for g in got) \
+        and len(said) * 3 >= len(words) * 2
+
+
 def pinned_name(stated: Stated, hit: dict, precision: str | None) -> str:
     """The name to show for what a pin was accepted on (pure).
 

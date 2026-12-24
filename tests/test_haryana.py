@@ -100,3 +100,39 @@ def test_a_highway_inside_the_named_village_still_pins():
 
 def test_an_ordinary_road_pins_as_before():
     assert _pin("Basai Road, Gurugram, Haryana", "Basai Road", "Basai Road", place="Gurugram") == "road"
+
+
+# ------------------------------------------------------- a road pin must be near the place named
+def test_named_places_leave_out_roads_directions_and_the_city():
+    from pipeline.processing import placematch as pm
+    got = [p for p, _ in pm.named_places("Phirni Road, Karala village, Outer Delhi, Delhi", "North West Delhi", "Delhi")]
+    assert got == ["karala village"]
+    got = [p for p, _ in pm.named_places("Swaroop Nagar, Grand Trunk Road, Delhi", None, "Delhi")]
+    assert got == ["swaroop nagar"]
+
+
+def test_a_named_place_must_match_both_ways():
+    from pipeline.processing import placematch as pm
+    hit = lambda name, ftype="neighborhood": {"name": name, "ftype": ftype}
+    assert pm.is_named_place({"karala"}, hit("Karala"))
+    assert not pm.is_named_place({"kalindi", "kunj"}, hit("Kalindi Colony"))
+    assert not pm.is_named_place({"chauhan", "patti"}, hit("Chauhan Bangar"))
+    assert not pm.is_named_place({"karala"}, hit("Karala Road", "street"))
+    assert pm.is_named_place({"swaroop"}, hit("Saroop Nagar", "street"))
+
+
+def _far_road(monkeypatch, state):
+    from pipeline.processing import geocode as g
+    road = {"lat": 28.6732, "lon": 77.1205, "state": state, "district": "", "display": "", "span_km": 0.5,
+            "name": "Phirni Road", "ftype": "street", "ctx": {}, "alts": []}
+    place = {**road, "lat": 28.735, "lon": 77.032, "name": "Karala", "ftype": "locality"}
+    monkeypatch.setattr(g, "_candidates", lambda q: [place] if q.startswith("karala") else [road])
+    return g.geocode("Phirni Road, Karala village", "Phirni Road", None, None, state)
+
+
+def test_a_road_far_from_the_named_village_gives_way_to_it(monkeypatch):
+    assert _far_road(monkeypatch, "Haryana")["geocode_match"] == "Karala"
+
+
+def test_the_live_states_keep_their_pins_until_the_owner_says_so(monkeypatch):
+    assert _far_road(monkeypatch, "Uttar Pradesh")["geocode_match"] == "Phirni Road"
