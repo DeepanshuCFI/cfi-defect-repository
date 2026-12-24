@@ -240,9 +240,12 @@ def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None 
         small = max(a.get("fatalities") or 0, b.get("fatalities") or 0) < 3 and not big_toll_matches(a, b)
         if small and not small_crash_place_ok(a, b):
             return False
+        big = min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
+        if not big and ((ca and ca > b["published"]) or (cb and cb > a["published"])):
+            return False                        # printed before the other crash happened
         # a misread date must not split a disaster: nobody has two crashes with three or
         # more dead at one named place reported in the same three days
-        return not dates_clash or min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
+        return not dates_clash or big
     if overlap is not None and overlap < SAME_COMPLAINT:
         (sa, _), (sb, _) = _split_names(a), _split_names(b)
         if _left_over(sa, sb) or _left_over(sb, sa):

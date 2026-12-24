@@ -167,6 +167,14 @@ def test_the_next_lane_of_a_locality_is_another_complaint():
     assert dedup.is_same_story(c, rec("Rasalganj Road, Ward No. 42, Aligarh", **{**pit, "district": "Aligarh"}), 0, 0.16)
 
 
+def test_a_report_printed_before_the_crash_is_about_another_crash():
+    # NH-27 near the mineral barrier, Jhansi: a couple on 20 Aug, another rider on Saturday 22 Aug
+    a = _up("near khanij barrier, National Highway-27, Moth", "Jhansi", pub=date(2026, 8, 20), f=1, i=1)
+    b = _up("near khanij barrier, National Highway-27, Poonch", "Jhansi", pub=date(2026, 8, 22), crash=date(2026, 8, 22), f=1)
+    assert not dedup.is_same_story(a, b, 0) and not dedup.is_same_story(b, a, 0)
+    assert dedup.is_same_story(a, {**b, "crash_date": date(2026, 8, 20)}, 0)
+
+
 def test_a_highway_number_alone_is_not_a_place():
     a = rec("NH-27, Hardoi district", **UP)
     assert not dedup.is_same_story(a, rec("NH-27, Hardoi district", **UP), 0)
