@@ -11,6 +11,7 @@ import time
 import urllib.parse
 import urllib.robotparser
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import trafilatura
@@ -18,6 +19,28 @@ from simhash import Simhash
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def date_settings() -> dict:
+    """How trafilatura should read a page's publication date.
+
+    max_date: it refuses dates after this day. Its default is the server's own day, and
+    GitHub runs on UTC, so from midnight to 05:30 in India every fresh story was "from the
+    future". The page's true date was dropped and an older one elsewhere on the page was
+    stored instead (605 Amar Ujala reports, many from 2021; found 24 Dec 2026).
+
+    extensive_search off: when a page states no date, the extensive search settles for a
+    copyright year (1 January) or a bare month (the 1st). No date is better: the caller
+    then keeps the date the news feed gave."""
+    return {"original_date": True, "extensive_search": False,
+            "max_date": _utcnow().astimezone(IST).date().isoformat()}
+
 
 _robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 _last_hit: dict[str, float] = {}
@@ -133,7 +156,7 @@ def fetch_article(url: str, delay_s: float = 2.0, timeout: int = 30) -> Fetched:
     if len(ld) > len(clean):
         clean = ld
     clean = utf8_safe(clean)
-    meta = trafilatura.extract_metadata(html)
+    meta = trafilatura.extract_metadata(html, date_config=date_settings())
     return Fetched(
         url=str(r.url), status=r.status_code, raw_html=html, clean_text=clean.strip(),
         dedup_hash=simhash_hex(clean) if clean else "",
