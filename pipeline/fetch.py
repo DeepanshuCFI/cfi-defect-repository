@@ -123,8 +123,16 @@ def utf8_safe(text):
     return _SURROGATES.sub("", text)
 
 
+# A word, in any script the news arrives in. Plain \w leaves out the vowel signs of the
+# Indian scripts, so "सड़क हादसे में" became "सड", "क", "ह", "दस", "म": every Hindi story was
+# reduced to the same few letters and different stories got nearly the same fingerprint.
+# On 25 Dec 2026 a check of 14 Hindi stories dropped as copies found 14 that were not.
+# U+0964 and U+0965 (the full stops) are left out on purpose.
+_WORDS = re.compile(r"[\w\u0900-\u0963\u0966-\u0dff\u200c\u200d]+")
+
+
 def simhash_hex(text: str) -> str:
-    return format(Simhash(re.findall(r"\w+", text.lower())).value, "016x")
+    return format(Simhash(_WORDS.findall(text.lower())).value, "016x")
 
 
 def hamming(h1: str, h2: str) -> int:
