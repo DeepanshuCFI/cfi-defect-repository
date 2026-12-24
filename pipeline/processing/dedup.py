@@ -366,7 +366,7 @@ def find_pairs(conn) -> list[tuple[int, int, float]]:
 
 def merge_incident(conn, keep_id: int, merge_id: int) -> None:
     with conn.cursor() as cur:
-        # everything needed to undo the merge: the record, its defects and its sources, and
+        # everything needed to undo the merge: the record, its defects, sources and alerts, and
         # the defects the surviving record had before it took these over
         cur.execute("""
           select to_jsonb(i) || jsonb_build_object(
@@ -374,6 +374,8 @@ def merge_incident(conn, keep_id: int, merge_id: int) -> None:
                                where d.incident_id = i.id),
             'merged_sources', (select coalesce(jsonb_agg(to_jsonb(s)), '[]') from incident_source s
                                where s.incident_id = i.id),
+            'merged_watch_hits', (select coalesce(jsonb_agg(to_jsonb(w)), '[]') from watch_hit w
+                                  where w.incident_id = i.id),
             'kept_defects_before', (select coalesce(jsonb_agg(to_jsonb(d)), '[]') from incident_defect d
                                     where d.incident_id = %s))
           from incident i where i.id = %s""", (keep_id, merge_id))
@@ -392,6 +394,13 @@ def merge_incident(conn, keep_id: int, merge_id: int) -> None:
             and (a.defect_confidence < b.defect_confidence
                  or (a.defect_confidence = b.defect_confidence and a.id > b.id))
             and a.incident_id=%s""", (keep_id,))
+        # watched-place alerts follow the report; one the surviving record already has is dropped
+        cur.execute("""
+          update watch_hit w set incident_id=%s where w.incident_id=%s and not exists (
+            select 1 from watch_hit k where k.incident_id=%s and k.site_id=w.site_id
+              and k.article_id is not distinct from w.article_id and k.match_kind=w.match_kind)""",
+                    (keep_id, merge_id, keep_id))
+        cur.execute("delete from watch_hit where incident_id=%s", (merge_id,))
         cur.execute("delete from incident where id=%s", (merge_id,))
         cur.execute("""
           insert into review_action (entity_type, entity_id, reviewer, action, before_json, note)

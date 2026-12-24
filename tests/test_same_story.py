@@ -232,6 +232,20 @@ def test_a_merge_logs_enough_to_undo_it():
     assert '"merged_defects"' in seen[-1][1][1] and "review_action" in seen[-1][0]
 
 
+def test_a_merge_moves_watched_place_alerts_before_deleting():
+    # 24 Dec 2026: the clean-up stopped at #24661, a crash near a watched toll plaza
+    seen = []
+
+    class Cur(_Cur):
+        def execute(self, sql, params=None): seen.append(" ".join(sql.split()))
+        def fetchone(self): return [{"id": 2}]
+    conn = type("C", (), {"cursor": lambda self: Cur([]), "commit": lambda self: None})()
+    dedup.merge_incident(conn, 1, 2)
+    at = lambda start: next(i for i, q in enumerate(seen) if q.startswith(start))
+    assert "merged_watch_hits" in seen[0]
+    assert at("update watch_hit") < at("delete from watch_hit") < at("delete from incident where")
+
+
 def test_the_rule_is_on_only_for_states_whose_pairs_were_read():
     import json
     import pathlib
