@@ -1007,7 +1007,7 @@ def cmd_recompute(args) -> None:
     from pipeline.processing import dedup as dd
     from pipeline.processing import score as sc
     print("1/3 dedup…")
-    print("   ", dd.run())
+    print("   ", dd.run(story_days=getattr(args, "story_days", 45)))
     print("2/3 cluster…")
     print("   ", cl.run())
     print("3/3 score…")
@@ -1311,6 +1311,8 @@ def main() -> None:
 
     rc = sub.add_parser("recompute",
                         help="Phase 5+6: dedup -> cluster -> score (the nightly job)")
+    rc.add_argument("--story-days", type=int, default=45,
+                    help="how far back to merge repeats of one story (longer once per new state)")
     rc.set_defaults(func=cmd_recompute)
 
     arv = sub.add_parser("autoreview", help="2nd-pass AI adjudication of the review queue")

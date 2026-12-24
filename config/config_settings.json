@@ -56,7 +56,9 @@
     "dedup": {
       "date_window_days": 1,
       "spatial_window_m": 1000,
-      "simhash_hamming_max": 3
+      "simhash_hamming_max": 3,
+      "same_story_states": ["Uttar Pradesh", "Bihar", "Rajasthan"],
+      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). When adding a state, read a sample of its pairs first, then run recompute --story-days once for its older records."
     },
     "ingestion": {
       "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan"],
