@@ -98,9 +98,91 @@ def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     return True
 
 
-def is_same_story(a: dict, b: dict, dist_m: float | None) -> bool:
+# "Badhpur area", "Mirzamurad thana area": a police-station area holds dozens of villages
+_AREA = re.compile(r"([\w\u0900-\u097f-]+(?:\s+[\w\u0900-\u097f-]+)?)\s+(?:police station|thana|kotwali|"
+                   r"tehsil|block|area)\b", re.I)
+_FILLER = {"near", "the", "of", "to", "and", "in", "on", "at", "from", "off", "area", "road", "marg", "main",
+           "village", "district", "ward", "no", "front", "city", "police", "station", "thana", "uttar", "pradesh",
+           "delhi", "new", "india"}
+
+
+def _split_names(r: dict) -> tuple[set, set]:
+    """(names of the spot itself, names that are only the surrounding area)."""
+    words = {w.lower() for m in _AREA.findall(r.get("location") or "") for w in re.split(r"[\s-]+", m)}
+    area = {n for n in r["names"] if any(placematch.similar(n, w) for w in words)}
+    return set(r["names"]) - area, area
+
+
+def _left_over(x: set, y: set) -> set:
+    return {t for t in x if not any(placematch.similar(t, u) for u in y)}
+
+
+def small_crash_place_ok(a: dict, b: dict) -> bool:
+    """Same village or same police-station area is not the same spot. When each report names
+    a spot the other does not, only an identical date and toll makes them one crash."""
+    (sa, _), (sb, _) = _split_names(a), _split_names(b)
+    same_day = bool(a.get("crash_date") and a.get("crash_date") == b.get("crash_date"))
+    same_toll = ((a.get("fatalities") or 0) == (b.get("fatalities") or 0)
+                 and abs((a.get("injuries") or 0) - (b.get("injuries") or 0)) <= 1)
+    shared_spot = sa - _left_over(sa, sb)
+    if not shared_spot:                         # only the wider area is shared
+        return not (sa and sb) and same_day and same_toll
+    if _left_over(sa, sb) and _left_over(sb, sa):
+        return same_day and same_toll
+    return True
+
+
+def same_wording(a: dict, b: dict) -> bool:
+    """For complaints: compare every word of the address, also the ones the place matcher
+    ignores (colony, temple, gate). Two spots in one ward share the ward and little else."""
+    skip = [w for r in (a, b) for w in re.split(r"[\s-]+", (r.get("district") or "").lower())]
+    wa, wb = ({w for w in re.findall(r"[^\W\d_]{3,}", (r.get("location") or "").lower())
+               if w not in _FILLER and w not in skip} for r in (a, b))
+    if not wa or not wb:
+        return False
+    shared = len(wa) - len(_left_over(wa, wb))
+    return shared / (len(wa) + len(wb) - shared) >= 0.4
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]{2,}", (text or "").lower()))
+
+
+def word_weights(summaries: list[str]) -> dict[str, float]:
+    """Rare words (a victim's name, an age) identify a crash; "motorcycle" does not."""
+    df: dict[str, int] = {}
+    for s in summaries:
+        for w in _words(s):
+            df[w] = df.get(w, 0) + 1
+    return {w: max(0.0, math.log(len(summaries) / (1 + n))) for w, n in df.items()}
+
+
+def account_overlap(a: dict, b: dict, weights: dict[str, float]) -> float:
+    """0-1: how far the two summaries tell the same event. Address words are left out:
+    two crashes on one road share those. Names are matched across spellings."""
+    place = _words(a.get("location")) | _words(b.get("location"))
+    wa, wb = (_words(r.get("summary")) - place for r in (a, b))
+    small = min(sum(weights.get(w, 0) for w in s) for s in (wa, wb))
+    if small <= 0:
+        return 0.0
+    shared = 0.0
+    for w in wa:
+        if w in wb:
+            shared += weights.get(w, 0)
+        elif len(w) > 4 and any(abs(len(u) - len(w)) < 3 and placematch.similar(w, u) for u in wb):
+            shared += 0.8 * weights.get(w, 0)
+    return shared / small
+
+
+# 30 hand-read UP crash pairs, 24 Dec 2026: every true repeat scored 0.27 or more, five of
+# the six false ones 0.15 or less.
+SAME_ACCOUNT = 0.25
+
+
+def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None = None) -> bool:
     """Two reports of one event (pure). a/b need: published, crash_date, fatalities,
-    injuries, defects (set), names, location. dist_m None = one of them has no pin."""
+    injuries, defects (set), names, location. dist_m None = one of them has no pin.
+    overlap = account_overlap of the two summaries, None when not measured."""
     if not a.get("published") or not b.get("published"):
         return False
     if abs((a["published"] - b["published"]).days) > STORY_DAYS:
@@ -120,15 +202,20 @@ def is_same_story(a: dict, b: dict, dist_m: float | None) -> bool:
     if bool(_toll(a)) != bool(_toll(b)):
         return False                            # a crash and a complaint about the road
     if _toll(a):
+        disaster = min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3 and toll_compatible(a, b)
+        if overlap is not None and overlap < SAME_ACCOUNT and not disaster:
+            return False                        # same road, same week, another crash
         if not toll_compatible(a, b):
             # the first report of a disaster often says "several injured": same named
             # place, same stated date, one of the two a disaster -> an early count
             return bool(ca and cb and ca == cb and
                         max(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3)
+        if max(a.get("fatalities") or 0, b.get("fatalities") or 0) < 3 and not small_crash_place_ok(a, b):
+            return False
         # a misread date must not split a disaster: nobody has two crashes with three or
         # more dead at one named place reported in the same three days
         return not dates_clash or min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
-    return not dates_clash and bool(a["defects"] & b["defects"])
+    return not dates_clash and bool(a["defects"] & b["defects"]) and same_wording(a, b)
 
 
 def keep_order(r: dict) -> tuple:
@@ -149,20 +236,22 @@ def find_story_pairs(conn, states: list[str], lookback_days: int = 45) -> list[t
                  i.location_text_best, i.road_name, i.admin_district, i.admin_state,
                  i.verification_status, i.extraction_confidence,
                  ST_Y(i.geom::geometry), ST_X(i.geom::geometry),
-                 (select array_agg(d.defect_type) from incident_defect d where d.incident_id = i.id)
+                 (select array_agg(d.defect_type) from incident_defect d where d.incident_id = i.id),
+                 i.narrative_summary
           from incident i join source_article a on a.id = i.primary_source_id
           where i.admin_state = any(%s) and i.verification_status <> 'rejected'
             and a.published_at > now() - make_interval(days => %s)""", (states, lookback_days))
         rows = cur.fetchall()
     recs = []
-    for (iid, pub, cd, f, j, loc, road, dist, st, status, conf, lat, lon, defects) in rows:
+    for (iid, pub, cd, f, j, loc, road, dist, st, status, conf, lat, lon, defects, summary) in rows:
         r = {"id": iid, "published": pub, "crash_date": cd, "fatalities": f, "injuries": j,
              "location": loc, "road_name": road, "district": dist, "state": st,
              "status": status, "confidence": conf, "lat": lat, "lon": lon,
-             "located": lat is not None, "defects": set(defects or []) - NOT_DEFECTS}
+             "summary": summary, "located": lat is not None, "defects": set(defects or []) - NOT_DEFECTS}
         r["names"] = place_names(r, _other_towns(st))
         recs.append(r)
     recs.sort(key=lambda r: (r["published"], r["id"]))
+    weights = word_weights([r["summary"] or "" for r in recs])
     out = []
     for x, a in enumerate(recs):
         for b in recs[x + 1:]:
@@ -171,7 +260,7 @@ def find_story_pairs(conn, states: list[str], lookback_days: int = 45) -> list[t
             if a["state"] != b["state"]:
                 continue
             dist = _metres(a, b) if a["located"] and b["located"] else None
-            if is_same_story(a, b, dist):
+            if is_same_story(a, b, dist) and is_same_story(a, b, dist, account_overlap(a, b, weights)):
                 keep, merge = sorted((a, b), key=keep_order)
                 out.append((keep["id"], merge["id"], dist))
     return drop_kept_apart(out, kept_apart(conn))

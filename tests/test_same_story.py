@@ -97,6 +97,50 @@ def test_two_lanes_of_one_ward_are_two_complaints():
     assert dedup.is_same_story(n, rec("Nadesar Chauraha, Varanasi", district="Varanasi", **ward), 0)
 
 
+def _up(loc, dist, **kw):
+    return rec(loc, state="Uttar Pradesh", district=dist, **kw)
+
+
+@pytest.mark.parametrize("a,b", [      # real UP pairs the rule wrongly merged on 24 Dec 2026
+    (_up("Lakhwa Market, Mankaiya Bhorkala, Mirzamurad police station area, Varanasi", "Varanasi", i=2),
+     _up("Service road, Mirzamurad thana area, Varanasi", "Varanasi", crash=D, i=2)),
+    (_up("near Jay Nagar village, Nawabganj, Bareilly district", "Bareilly", i=1),
+     _up("near Labheida village, Nawabganj thana area, Bareilly district", "Bareilly", f=1, i=1)),
+    (_up("Poda village, Sadabad-Raya Road, Hathras district", "Hathras", crash=D, i=2),
+     _up("Agra-Aligarh National Highway, Saadabad, Hathras district", "Hathras", i=4)),
+    (_up("Pal Colony, near railway gate, Ward 21, Simardha, Jhansi", "Jhansi", defects=["potholes_or_broken_surface"]),
+     _up("Ward No. 21 to Durga Mata Mandir road, Simardha, Jhansi", "Jhansi", defects=["potholes_or_broken_surface"]))])
+def test_sharing_only_the_wider_area_is_not_the_same_story(a, b):
+    assert not dedup.is_same_story(a, b, 0) and not dedup.is_same_story(b, a, 0)
+
+
+MOHIT = "Mohit, 35, riding a Bullet motorcycle, was hit by a speeding car. The driver fled."
+CROWD = [MOHIT, "A truck overturned in fog.", "A bus hit a tree.", "A car hit a motorcycle, the driver fled."] * 5
+
+
+@pytest.mark.parametrize("other,same", [
+    ("Mohitt (35) was on his Bullet when an unknown car struck him and fled.", True),
+    ("Vikash, 24, was returning from a family feast when a car hit his motorcycle.", False)])
+def test_the_accounts_decide_between_two_crashes_in_one_area(other, same):
+    a = _up("Near Ganga Bridge, Badhpur area, Farrukhabad", "Farrukhabad", crash=D, i=1, summary=MOHIT)
+    b = _up("Badhpur area, Farrukhabad", "Farrukhabad", crash=D, i=1, summary=other)
+    score = dedup.account_overlap(a, b, dedup.word_weights([*CROWD, other]))
+    assert dedup.is_same_story(a, b, 0, score) is same, score
+
+
+def test_a_disaster_needs_no_matching_account():
+    """Tolls of three or more at one named place in three days: the numbers are enough."""
+    other = rec("near Hamdard Red Light, Sangam Vihar", crash=D, f=6, i=30)
+    assert dedup.is_same_story(HAMDARD, other, 0, 0.05)
+    assert not dedup.is_same_story(HAMDARD, rec("near Hamdard Red Light, Sangam Vihar", crash=D, f=2, i=1), 0, 0.05)
+
+
+def test_one_crash_described_from_two_villages_is_still_one():
+    a = _up("Shambhuganj turn, Baksha police station area, Jaunpur", "Jaunpur", crash=D, f=2, i=1)
+    assert dedup.is_same_story(a, _up("near Lakhaura Bazar, west of Shambhuganj, Baksha Thana area, Jaunpur", "Jaunpur",
+                                      crash=D, f=2, i=1), 900)
+
+
 def test_a_highway_number_alone_is_not_a_place():
     a = rec("NH-27, Hardoi district", **UP)
     assert not dedup.is_same_story(a, rec("NH-27, Hardoi district", **UP), 0)
