@@ -8,7 +8,7 @@ Identical interface either way so collectors/CLI don't branch:
 """
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pipeline.settings import DATABASE_URL, ROOT
@@ -54,6 +54,19 @@ def _to_int(v, default=0):
         return int(float(v))
     except (TypeError, ValueError):
         return default
+
+
+def _to_date(v) -> str | None:
+    """'YYYY-MM-DD' or None. The model sometimes answers a bare year ("2016"); the date column
+    refuses it, and the whole story was lost with it (seven of them on 24-25 Dec 2026)."""
+    try:
+        return date.fromisoformat(str(v).strip()[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+# the values incident.road_type allows (migrations/001_schema.sql)
+_ROAD_TYPES = {"NH", "SH", "MDR", "district", "urban_arterial", "urban_local", "rural", "unknown"}
 
 
 def _to_float(v, default=0.0):
@@ -132,7 +145,8 @@ def coerce_incident(inc: dict) -> dict:
         inc["fatalities"] = inc["injuries"] = 0
     # non-numeric confidence -> 0.0: fails the publish gate, lands in review. Honest.
     inc["extraction_confidence"] = _to_float(inc.get("extraction_confidence"))
-    inc["road_type"] = inc.get("road_type") or "unknown"
+    inc["road_type"] = inc["road_type"] if inc.get("road_type") in _ROAD_TYPES else "unknown"
+    inc["crash_date"] = _to_date(inc.get("crash_date"))
     inc["infra_implicated"] = bool(inc.get("infra_implicated"))
     return inc
 
