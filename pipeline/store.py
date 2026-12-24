@@ -144,7 +144,8 @@ class DBStore:
 
     def articles_by_status(self, status: str, limit: int = 100,
                            priority_terms: list[str] | None = None,
-                           weights: dict | None = None) -> list[dict]:
+                           weights: dict | None = None,
+                           state: str | None = None) -> list[dict]:
         """priority_terms: articles containing any of these sort FIRST, across the WHOLE
         queue. Without it the caller gets the oldest `limit` rows by id and can only
         re-order within that window — which silently starves the queue once the backlog
@@ -154,28 +155,31 @@ class DBStore:
 
         weights (a queue_score table) takes precedence: highest score first, oldest
         first among equals, again ranked across the whole queue in the database. Each
-        row then carries its `queue_score`."""
-        cols_sql = """select id, url, outlet_name, language, state, district, clean_text,
+        row then carries its `queue_score`.
+
+        state: only articles collected for this state (a one-state backfill)."""
+        in_state, st = (" and state = %s", (state,)) if state else ("", ())
+        cols_sql = f"""select id, url, outlet_name, language, state, district, clean_text,
                              published_at
-                      from source_article where processing_status = %s"""
+                      from source_article where processing_status = %s{in_state}"""
         with self.conn.cursor() as cur:
             if weights:
                 from pipeline.processing.queue_score import SCORE_SQL
                 cur.execute(f"""select q.* from (
                            select id, url, outlet_name, language, state, district,
                                   clean_text, published_at, {SCORE_SQL} as queue_score
-                           from source_article where processing_status = %s) q
+                           from source_article where processing_status = %s{in_state}) q
                        order by q.queue_score desc, q.id limit %s""",
-                            (weights["terms"], weights["weights"], status, limit))
+                            (weights["terms"], weights["weights"], status, *st, limit))
             elif priority_terms:
                 # strpos, not LIKE: terms are 13-language and would need % / _ escaping.
                 # Case-sensitive, matching the caller's own substring test.
                 cur.execute(cols_sql + """
                        order by (exists (select 1 from unnest(%s::text[]) as t(term)
                                          where strpos(clean_text, t.term) > 0)) desc, id
-                       limit %s""", (status, list(priority_terms), limit))
+                       limit %s""", (status, *st, list(priority_terms), limit))
             else:
-                cur.execute(cols_sql + " order by id limit %s", (status, limit))
+                cur.execute(cols_sql + " order by id limit %s", (status, *st, limit))
             cols = [d.name for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
@@ -481,10 +485,11 @@ class JsonlStore:
 
     def articles_by_status(self, status: str, limit: int = 100,
                            priority_terms: list[str] | None = None,
-                           weights: dict | None = None) -> list[dict]:
+                           weights: dict | None = None,
+                           state: str | None = None) -> list[dict]:
         out = []
         for r in self._rows:
-            if r.get("processing_status") == status:
+            if r.get("processing_status") == status and state in (None, r.get("state")):
                 rec = dict(r)
                 rec.setdefault("clean_text", rec.get("clean_text"))
                 out.append(rec)

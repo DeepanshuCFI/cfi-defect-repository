@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pipeline import configload          # noqa: E402
 from pipeline.db import connect          # noqa: E402
 from pipeline.processing.score import quantile_thresholds  # noqa: E402
 from pipeline.settings import ROOT       # noqa: E402
@@ -141,27 +142,38 @@ def attach_children(incidents: list[dict], defect_rows, source_rows, labels: dic
     return incidents
 
 
+def config_value(cur, key: str):
+    """One config_setting value: the DB's, or this checkout's when CONFIG_FROM_FILES=1
+    (a demo of a branch that adds a state, before main has synced it)."""
+    if configload.from_files():
+        return configload.settings().get(key)
+    cur.execute(f"select value from config_setting where key='{key}'")  # noqa: S608 — fixed keys
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def covered_district_count(cur, states) -> int:
+    if configload.from_files():
+        return sum(1 for d in configload.districts() if d["state"] in states)
+    cur.execute("select count(*) from config_district where enabled and state = any(%s)", (states,))
+    return int(cur.fetchone()[0])
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     with connect() as conn, conn.cursor() as cur:
         # tiers are quantiles of the public score distribution (see score.py); the
         # optional config key holds the shares, never fixed cut-offs
-        cur.execute("select value from config_setting where key='priority_tier_quantiles'")
-        row = cur.fetchone()
-        quantiles = row[0] if row and isinstance(row[0], dict) and \
-            all(0 < float(v) <= 1 for v in row[0].values()) else None
+        shares = config_value(cur, "priority_tier_quantiles")
+        quantiles = shares if isinstance(shares, dict) and \
+            all(0 < float(v) <= 1 for v in shares.values()) else None
         cur.execute("""select code, label from config_defect_taxonomy""")
         labels = dict(cur.fetchall())
         # what the collector actually covers today — so the map can say it, instead of
         # letting an empty state read as a safe one (launch review, 16 Oct 2026)
-        cur.execute("select value from config_setting where key='ingestion'")
-        row = cur.fetchone()
-        states = (row[0] or {}).get("daily_states", []) if row else []
-        cur.execute("select count(*) from config_district where enabled and state = any(%s)", (states,))
-        coverage = {"states": states, "districts": int(cur.fetchone()[0])}
-        cur.execute("select value from config_setting where key='public_site'")
-        row = cur.fetchone()
-        site = public_site_settings(row[0] if row else None)
+        states = (config_value(cur, "ingestion") or {}).get("daily_states", [])
+        coverage = {"states": states, "districts": covered_district_count(cur, states)}
+        site = public_site_settings(config_value(cur, "public_site"))
         covered = lambda st: in_coverage(st, states, site["coverage_only"])   # noqa: E731
 
         # ---- hotspots (public members only) -> GeoJSON

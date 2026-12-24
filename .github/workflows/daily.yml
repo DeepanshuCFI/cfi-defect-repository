@@ -22,8 +22,9 @@ jobs:
     # TIMEOUT cancels the job — making !cancelled() false, so export and deploy are
     # SKIPPED and the site goes stale. That is the run #9 failure mode reached by
     # the one condition its guards cannot cover. 360 is GitHub's ceiling.
-    # A 4th state projects to ~325min: prove collect times with a warm URL cache
-    # before adding one.
+    # A 4th FULL state projects to ~325min: prove collect times with a warm URL cache
+    # before adding one. Delhi (Dec 2026) is not one: 32 city-wide searches a day next
+    # to the ~360 of the other three, on runs that measured 195-215min.
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v5

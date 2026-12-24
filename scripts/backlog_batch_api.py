@@ -14,10 +14,12 @@ infra-implicated), same status transitions and insert path — so a batch-proces
 article is indistinguishable from a pipeline-processed one.
 
 Stages (resumable; state in data/batch_backlog_state.json, gitignored):
-    submit-relevance [--limit N]   free prefilter locally, then one relevance batch
+    submit-relevance [--limit N] [--state S] [--max-usd D]
+                                   free prefilter locally, then one relevance batch
     status                         poll the pending batch
     apply-relevance                mark irrelevant / stage in-scope for extraction
-    submit-extraction              extraction batch (light/full per relevance kind)
+    submit-extraction [--max-usd D]
+                                   extraction batch (light/full per relevance kind)
     apply-extraction               validate snippets, insert incidents, set statuses
 
 Concurrency guard: every apply re-checks the article is still 'fetched' before
@@ -110,6 +112,12 @@ def _model(key: str) -> str:
     return models.get(key, models["extraction"])
 
 
+def _check_cap(est: float, cap: float | None) -> None:
+    """Refuse BEFORE anything is sent: a submitted batch is spent money."""
+    if cap is not None and est > cap:
+        sys.exit(f"REFUSED: estimate ${est:.2f} is over --max-usd ${cap:.2f}; nothing submitted")
+
+
 def cmd_submit_relevance(args) -> None:
     # ResilientStore, not get_store(): the prefilter loop below issues thousands of
     # single-row status writes over ~30 min, and on 12 Oct 2026 a Mac network blip
@@ -124,8 +132,8 @@ def cmd_submit_relevance(args) -> None:
     defect_terms = [t for lang in configload.keywords().values()
                     for t in lang.get("infra_defect", [])]
     arts = store.articles_by_status("fetched", limit=args.limit or 100_000,
-                                    priority_terms=defect_terms)
-    print(f"loaded {len(arts)} fetched article(s)")
+                                    priority_terms=defect_terms, state=args.state)
+    print(f"loaded {len(arts)} fetched article(s)" + (f" for {args.state}" if args.state else ""))
 
     requests, prefiltered, empty = [], 0, 0
     for a in arts:
@@ -157,6 +165,7 @@ def cmd_submit_relevance(args) -> None:
           f"{len(requests)} relevance calls to submit (~${est:.2f} at batch rates)")
     if not requests:
         sys.exit("nothing to submit")
+    _check_cap(est, args.max_usd)
 
     client = _client()
     batch = client.messages.batches.create(requests=requests)
@@ -273,6 +282,7 @@ def cmd_submit_extraction(args) -> None:
           f"~${est:.2f} at batch rates")
     if not requests:
         sys.exit("nothing to extract")
+    _check_cap(est, args.max_usd)
     client = _client()
     batch = client.messages.batches.create(requests=requests)
     # Same reason as the relevance submit: a resubmit must clear its round's
@@ -363,11 +373,14 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("submit-relevance")
     s.add_argument("--limit", type=int, default=0, help="0 = whole queue")
+    s.add_argument("--state", help="only articles collected for this state (one-state backfill)")
+    s.add_argument("--max-usd", type=float, help="submit nothing if the estimate is above this")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_submit_relevance)
     sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("apply-relevance").set_defaults(func=cmd_apply_relevance)
     s = sub.add_parser("submit-extraction")
+    s.add_argument("--max-usd", type=float, help="submit nothing if the estimate is above this")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_submit_extraction)
     sub.add_parser("apply-extraction").set_defaults(func=cmd_apply_extraction)

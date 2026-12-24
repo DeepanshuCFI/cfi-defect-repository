@@ -59,7 +59,7 @@
       "simhash_hamming_max": 3
     },
     "ingestion": {
-      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan"],
+      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi"],
       "national_share_cap": 0.1,
       "rss_results_per_query": 30,
       "fetch_timeout_s": 30,
@@ -77,6 +77,28 @@
         "monsoon_months": [6, 7, 8, 9, 10],
         "monsoon": {"hi": "जलभराव", "en": "waterlogging", "mr": "पाणी साचणे"},
         "dry": {"hi": "स्ट्रीट लाइट", "en": "street lights", "mr": "पथदिवे"}
+      },
+      "state_queries": {
+        "_note": "Search lists for a state whose news is not written by district name. Delhi news says 'Delhi' or an area ('outer Delhi', Dwarka, Shahdara), almost never the revenue district: on 24 Dec 2026 the 44 district-name searches found 450 articles in 30 days, 138 of them from 'New Delhi' datelines of national stories or worse, while 14 city-wide searches found 738. replace_district_queries: the state's district searches are not run. max_per_query replaces the usual 15, because each list entry covers a whole city. year_round runs every day; monsoon or dry is added by month (see seasonal_query_term.monsoon_months).",
+        "Delhi": {
+          "replace_district_queries": true,
+          "max_per_query": 60,
+          "year_round": {
+            "en": ["\"Delhi\" road accident", "\"Delhi\" potholes", "\"Delhi\" PWD road repair",
+                   "\"Delhi\" road cave-in", "\"Delhi\" open manhole", "\"Delhi\" black spots accident",
+                   "\"Delhi\" footpath pedestrians", "\"South Delhi\" accident", "\"East Delhi\" accident",
+                   "\"West Delhi\" accident", "\"North Delhi\" accident", "\"Central Delhi\" accident",
+                   "\"Outer Delhi\" accident", "\"Shahdara\" accident", "\"Dwarka\" Delhi accident",
+                   "\"Rohini\" Delhi accident"],
+            "hi": ["\"दिल्ली\" सड़क दुर्घटना", "\"दिल्ली\" सड़क हादसा", "\"दिल्ली\" गड्ढे",
+                   "\"दिल्ली\" टूटी सड़क", "\"दिल्ली\" सड़क धंसी", "\"दिल्ली\" मैनहोल",
+                   "\"दिल्ली\" ब्लैक स्पॉट", "\"पूर्वी दिल्ली\" हादसा", "\"दक्षिणी दिल्ली\" हादसा",
+                   "\"पश्चिमी दिल्ली\" हादसा", "\"बाहरी दिल्ली\" हादसा", "\"शाहदरा\" हादसा",
+                   "\"द्वारका\" दिल्ली हादसा", "\"नजफगढ़\" सड़क"]
+          },
+          "monsoon": {"en": ["\"Delhi\" waterlogging"], "hi": ["\"दिल्ली\" जलभराव"]},
+          "dry": {"en": ["\"Delhi\" street lights"], "hi": ["\"दिल्ली\" स्ट्रीट लाइट"]}
+        }
       }
     },
     "models": {

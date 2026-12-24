@@ -22,7 +22,7 @@ Build a public, credible, national repository of road-infrastructure defects min
 - **Jobs:** cron/worker for collectors + nightly hotspot/priority recompute.
 
 ## Config files (already provided — do not regenerate)
-- `config/config_districts_master.csv` — 722 districts × state × primary_language × starter query. Ingestion geographic spine.
+- `config/config_districts_master.csv` — 724 districts × state × primary_language × starter query. Ingestion geographic spine.
 - `config/config_keyword_pack.json` — 13-language crash/fatality/injury/crash_type/infra_defect terms.
 - `config/config_regional_outlets.csv` — ~90 seed regional outlets (verify domains on first run; column `domain_verify=pending`).
 

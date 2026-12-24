@@ -4,11 +4,18 @@ import csv
 import json
 from functools import lru_cache
 
-from pipeline.settings import CONFIG_DIR, DATABASE_URL
+from pipeline.settings import CONFIG_DIR, CONFIG_FROM_FILES, DATABASE_URL
+
+
+def from_files() -> bool:
+    """CONFIG_FROM_FILES=1: read config/ from this checkout even with a live DB. The
+    config tables hold what main last synced, so without this a branch that changes
+    config cannot be run or demoed without first changing production."""
+    return CONFIG_FROM_FILES
 
 
 def _db_available() -> bool:
-    return bool(DATABASE_URL) and "REPLACE_ME" not in DATABASE_URL
+    return not from_files() and bool(DATABASE_URL) and "REPLACE_ME" not in DATABASE_URL
 
 
 @lru_cache(maxsize=1)

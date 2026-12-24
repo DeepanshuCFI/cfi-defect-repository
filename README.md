@@ -38,11 +38,11 @@ python3 -m scripts.load_configs       # upsert configs, prints row counts
 **Verify**
 ```bash
 python3 -m scripts.migrate --status   # both migrations listed as applied
-python3 -m scripts.load_configs       # expect: config_district 722 · config_keyword 263
+python3 -m scripts.load_configs       # expect: config_district 724 · config_keyword 263
                                       #         config_outlet 94 · config_defect_taxonomy 21
                                       #         config_setting 11
 ```
-Or in Supabase SQL editor: `select count(*) from config_district;` → **722**.
+Or in Supabase SQL editor: `select count(*) from config_district where enabled;` → **724**.
 
 **Verified without a DB** (already run in-repo)
 - All migration SQL parses via `pglast` (real Postgres grammar).
@@ -76,6 +76,8 @@ Or in Supabase SQL editor: `select count(*) from config_district;` → **722**.
 ```bash
 python3 -m pipeline.run collect --district Supaul --days 3          # one district
 python3 -m pipeline.run collect --state Bihar --days 7              # whole state
+python3 -m pipeline.run collect --state Delhi --from 2026-11-24 --to 2026-12-24   # dated backfill, 5-day slices
+CONFIG_FROM_FILES=1 python3 -m scripts.export_public   # demo this checkout's config; the DB keeps main's
 python3 -m pipeline.run collect --gdelt en,hi --timespan 1d         # GDELT net
 ```
 

@@ -31,7 +31,7 @@ from functools import lru_cache
 import httpx
 
 from pipeline.processing import placematch
-from pipeline.settings import MAPBOX_TOKEN, ROOT
+from pipeline.settings import GEOCODER_CONTACT, MAPBOX_TOKEN, ROOT
 
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 MAPBOX = "https://api.mapbox.com/search/geocode/v6/forward"
@@ -58,7 +58,9 @@ MAPBOX_CANDIDATES = 5          # the first answer is often the generic one; look
 # geocode_method (18 Jul, caught by the audit), once on this column (1 Aug, caught only
 # because a repair happened to write the column by hand the same day).
 QUALIFIERS = frozenset({"unanchored", "stateless_hit", "districtless_hit", "wide_area"})
-UA = "CrashfreeIndia-DefectRepo/0.1 (road-safety research; contact: deepanshu@crashfreeindia.org)"
+# A generic client name: no person's address goes out with every lookup. A contact, if
+# the owner wants one sent, is theirs to set (GEOCODER_CONTACT in .env).
+UA = "road-defect-geocoder/0.1" + (f" (contact: {GEOCODER_CONTACT})" if GEOCODER_CONTACT else "")
 CACHE_PATH = ROOT / "data" / "geocode_cache.json"
 INDIA_BBOX = (6.0, 68.0, 37.6, 97.5)   # lat_min, lon_min, lat_max, lon_max
 
@@ -70,6 +72,8 @@ _STATE_ALIASES = {
     "odisha": {"odisha", "orissa"},
     "uttarakhand": {"uttarakhand", "uttaranchal"},
     "puducherry": {"puducherry", "pondicherry"},
+    "delhi": {"delhi", "new delhi", "nct of delhi", "delhi ncr", "delhi (nct)",
+              "national capital territory of delhi"},
 }
 
 # Districts India has renamed. Without these a district guard REJECTS correct pins:
@@ -85,6 +89,44 @@ _DISTRICT_ALIASES = {
     "bengaluru urban": {"bengaluru urban", "bangalore urban", "bengaluru", "bangalore"},
     "mysuru": {"mysuru", "mysore"},
 }
+
+# Delhi's district names do not name one thing. The government redrew 11 revenue
+# districts into 13 in December 2025 (Shahdara went; Old Delhi, Central North and Outer
+# North came), the geocoder still answers with the old 11 (1,218 cached Delhi hits,
+# 24 Dec 2026), and news uses police and everyday areas: "outer Delhi", "Dwarka", or
+# just "Delhi". Compared name for name, the district guard rejects correct pins.
+# So: what the article says -> the geocoder districts that can be the same place. It is
+# used only to reject a hit on the wrong side of the city; the name-evidence rule still
+# decides whether the place itself matches, and nothing here is ever displayed.
+# A name that means the whole city accepts any Delhi district, as no district would.
+_DELHI_WHOLE_CITY = frozenset({"delhi", "new delhi", "delhi ncr", "nct of delhi", "ncr"})
+_DELHI_AREAS = {
+    "central delhi": {"central delhi", "new delhi", "north delhi"},
+    "central north delhi": {"north delhi", "north west delhi", "central delhi"},
+    "old delhi": {"central delhi", "north delhi"},
+    "north delhi": {"north delhi", "north west delhi", "central delhi"},
+    "outer north delhi": {"north delhi", "north west delhi", "west delhi"},
+    "outer delhi": {"north delhi", "north west delhi", "west delhi", "south west delhi"},
+    "rohini": {"north west delhi", "north delhi"},
+    "north west delhi": {"north west delhi", "north delhi", "west delhi"},
+    "north east delhi": {"north east delhi", "shahdara"},
+    "shahdara": {"shahdara", "east delhi", "north east delhi"},
+    "east delhi": {"east delhi", "shahdara", "north east delhi"},
+    "south east delhi": {"south east delhi", "south delhi"},
+    "south delhi": {"south delhi", "south east delhi", "south west delhi", "new delhi"},
+    "south west delhi": {"south west delhi", "west delhi", "south delhi", "new delhi"},
+    "dwarka": {"south west delhi", "west delhi"},
+    "west delhi": {"west delhi", "south west delhi", "north west delhi"},
+}
+_DELHI_GEOCODER_DISTRICTS = frozenset({"new delhi"}).union(*_DELHI_AREAS.values())
+
+
+def _delhi_district_ok(got: str, exp: str) -> bool:
+    """Both names lower-case, any ' district' suffix already gone."""
+    got, exp = (" ".join(x.replace("-", " ").split()) for x in (got, exp))
+    if got not in _DELHI_GEOCODER_DISTRICTS:
+        return False
+    return exp in _DELHI_WHOLE_CITY or got in _DELHI_AREAS.get(exp, ())
 
 
 def _load_cache() -> dict:
@@ -309,7 +351,7 @@ def _district_ok(got_district: str, expected_district: str | None) -> bool:
     for canon, aliases in _DISTRICT_ALIASES.items():
         if exp in aliases and got in aliases:
             return True
-    return False
+    return _delhi_district_ok(got, exp)
 
 
 _coord_re = re.compile(r"(\d{1,2}\.\d{3,})[,\s]+(\d{2,3}\.\d{3,})")
