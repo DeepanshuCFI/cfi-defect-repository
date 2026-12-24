@@ -272,7 +272,7 @@ def test_the_rule_is_on_only_for_states_whose_pairs_were_read():
     import json
     import pathlib
     cfg = json.loads((pathlib.Path(__file__).parent.parent / "config/config_settings.json").read_text())
-    assert cfg["settings"]["dedup"]["same_story_states"] == ["Delhi"]
+    assert cfg["settings"]["dedup"]["same_story_states"] == ["Delhi", "Haryana"]
 
 
 def test_refusal_pages_are_not_articles():

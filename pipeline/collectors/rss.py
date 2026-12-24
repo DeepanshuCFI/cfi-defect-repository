@@ -113,10 +113,13 @@ def state_queries(cfg: dict | None, state: str, month: int,
         return [], {}
     season = "monsoon" if month in (monsoon_months or ()) else "dry"
     out: list[tuple[str, str]] = []
+    places, terms = entry.get("places") or {}, entry.get("place_terms") or {}
     for part in ("year_round", season):
         for lang, queries in (entry.get(part) or {}).items():
-            out += [(q, lang) for q in queries if (q, lang) not in out]
-    return out, entry
+            out += [(q, lang) for q in queries]
+        for lang, words in (terms.get(part) or {}).items():       # every place x every term
+            out += [(f'"{p}" {w}', lang) for w in words for p in places.get(lang, ())]
+    return list(dict.fromkeys(out)), entry
 
 
 def date_windows(start: date, end: date, slice_days: int) -> list[tuple[date, date]]:

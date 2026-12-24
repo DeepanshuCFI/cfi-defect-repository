@@ -86,6 +86,11 @@ _DISTRICT_ALIASES = {
     "prayagraj": {"prayagraj", "allahabad"},
     "ayodhya": {"ayodhya", "faizabad"},
     "gurugram": {"gurugram", "gurgaon"},
+    "nuh": {"nuh", "mewat"},
+    "sonipat": {"sonipat", "sonepat"},
+    "yamunanagar": {"yamunanagar", "yamuna nagar"},
+    "hansi": {"hansi", "hisar"},                  # carved out of Hisar in December 2025
+    "charkhi dadri": {"charkhi dadri", "dadri"},
     "bengaluru urban": {"bengaluru urban", "bangalore urban", "bengaluru", "bangalore"},
     "mysuru": {"mysuru", "mysore"},
 }

@@ -25,6 +25,7 @@ jobs:
     # A 4th FULL state projects to ~325min: prove collect times with a warm URL cache
     # before adding one. Delhi (Dec 2026) is not one: 32 city-wide searches a day next
     # to the ~360 of the other three, on runs that measured 195-215min.
+    # Haryana adds 179: about half a full state, so measure the first run that has it.
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v5

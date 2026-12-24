@@ -152,6 +152,14 @@ def config_value(cur, key: str):
     return row[0] if row else None
 
 
+def district_label(names: dict | None, state: str | None, district: str | None) -> str | None:
+    """The district's one public name (config ingestion.district_names), else as stored."""
+    per_state = (names or {}).get(state or "")
+    if not district or not isinstance(per_state, dict):
+        return district
+    return {k.lower(): v for k, v in per_state.items()}.get(district.strip().lower(), district)
+
+
 def covered_district_count(cur, states) -> int:
     if configload.from_files():
         return sum(1 for d in configload.districts() if d["state"] in states)
@@ -171,7 +179,8 @@ def main() -> None:
         labels = dict(cur.fetchall())
         # what the collector actually covers today — so the map can say it, instead of
         # letting an empty state read as a safe one (launch review, 16 Oct 2026)
-        states = (config_value(cur, "ingestion") or {}).get("daily_states", [])
+        ingestion = config_value(cur, "ingestion") or {}
+        states, names = ingestion.get("daily_states", []), ingestion.get("district_names")
         coverage = {"states": states, "districts": covered_district_count(cur, states)}
         site = public_site_settings(config_value(cur, "public_site"))
         covered = lambda st: in_coverage(st, states, site["coverage_only"])   # noqa: E731
@@ -195,7 +204,7 @@ def main() -> None:
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]},
                 "properties": {
-                    "id": hid, "road_name": road, "state": st, "district": dist,
+                    "id": hid, "road_name": road, "state": st, "district": district_label(names, st, dist),
                     "city": city, "incidents": n, "fatalities": fat, "injuries": inj,
                     "first": str(d0) if d0 else None, "last": str(d1) if d1 else None,
                     "defects": dom or [], "score": score,
@@ -229,6 +238,7 @@ def main() -> None:
         incidents, outside = [], {"reports": 0, "deaths": 0}
         for r in cur.fetchall():
             inc = dict(zip(cols, r))
+            inc["district"] = district_label(names, inc["state"], inc["district"])
             if not covered(inc["state"]):
                 outside["reports"] += 1
                 outside["deaths"] += inc["fatalities"] or 0

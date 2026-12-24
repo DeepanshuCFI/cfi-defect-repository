@@ -57,11 +57,11 @@
       "date_window_days": 1,
       "spatial_window_m": 1000,
       "simhash_hamming_max": 3,
-      "same_story_states": ["Delhi"],
-      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi only since 24 Dec 2026: applying it to the other states changes public counts, so it needs the owner's go and a dry run first."
+      "same_story_states": ["Delhi", "Haryana"],
+      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi and Haryana start with it (24 Dec 2026). Adding a state that is already public changes its counts, so that needs the owner's go and a dry run first."
     },
     "ingestion": {
-      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi"],
+      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi", "Haryana"],
       "national_share_cap": 0.1,
       "rss_results_per_query": 30,
       "fetch_timeout_s": 30,
@@ -100,7 +100,39 @@
           },
           "monsoon": {"en": ["\"Delhi\" waterlogging"], "hi": ["\"दिल्ली\" जलभराव"]},
           "dry": {"en": ["\"Delhi\" street lights"], "hi": ["\"दिल्ली\" स्ट्रीट लाइट"]}
+        },
+        "Haryana": {
+          "_note": "Haryana news IS written by district, but in Hindi script: over 15-24 Dec 2026 'हिसार' found 23 crash headlines and 'Hisar' 18, only 8 of them the same, and 'हादसा' added 41 more. So every place below is asked with every place_terms entry. Places: the 23 districts (Hansi since December 2025) and the towns papers use instead of the district: Narnaul for Mahendragarh, Bahadurgarh for Jhajjar, Ballabgarh, Manesar, Sohna.",
+          "replace_district_queries": true,
+          "max_per_query": 40,
+          "places": {
+            "hi": ["अंबाला", "भिवानी", "चरखी दादरी", "फरीदाबाद", "फतेहाबाद", "गुरुग्राम", "हांसी", "हिसार",
+                   "झज्जर", "जींद", "कैथल", "करनाल", "कुरुक्षेत्र", "महेंद्रगढ़", "नूंह", "पलवल", "पंचकूला",
+                   "पानीपत", "रेवाड़ी", "रोहतक", "सिरसा", "सोनीपत", "यमुनानगर",
+                   "नारनौल", "बहादुरगढ़", "बल्लभगढ़", "मानेसर", "सोहना"],
+            "en": ["Ambala", "Bhiwani", "Charkhi Dadri", "Faridabad", "Fatehabad", "Gurugram", "Gurgaon", "Hansi",
+                   "Hisar", "Jhajjar", "Jind", "Kaithal", "Karnal", "Kurukshetra", "Mahendragarh", "Nuh",
+                   "Palwal", "Panchkula", "Panipat", "Rewari", "Rohtak", "Sirsa", "Sonipat", "Yamunanagar"]
+          },
+          "place_terms": {
+            "year_round": {"hi": ["सड़क दुर्घटना", "हादसा", "गड्ढे", "टूटी सड़क"], "en": ["road accident"]},
+            "monsoon": {"hi": ["जलभराव"]},
+            "dry": {"hi": ["स्ट्रीट लाइट"]}
+          },
+          "year_round": {
+            "en": ["\"Haryana\" road accident", "\"Haryana\" potholes", "\"Haryana\" black spots accident",
+                   "\"Gurugram\" potholes", "\"Gurgaon\" potholes", "\"Faridabad\" potholes",
+                   "\"Panchkula\" potholes", "\"Sonipat\" potholes", "\"Ambala\" potholes",
+                   "\"Karnal\" potholes", "\"Gurugram\" road cave-in"],
+            "hi": ["\"हरियाणा\" सड़क हादसा", "\"हरियाणा\" गड्ढे", "\"हरियाणा\" ब्लैक स्पॉट",
+                   "\"हरियाणा\" मैनहोल"]
+          }
         }
+      },
+      "district_names": {
+        "_note": "One display name per district: state -> {name found in records: official name}. Applied when the public files are written, so 'Gurgaon' and 'Gurugram' are one place in the filter and the rankings. Records keep what the article said.",
+        "Haryana": {"Gurgaon": "Gurugram", "Mewat": "Nuh", "Sonepat": "Sonipat", "Yamuna Nagar": "Yamunanagar",
+                    "Dadri": "Charkhi Dadri", "Mahendergarh": "Mahendragarh", "Bahadurgarh": "Jhajjar"}
       }
     },
     "models": {
