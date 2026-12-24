@@ -193,14 +193,19 @@ class _Cur:
     def __enter__(self): return self
     def __exit__(self, *a): return False
     def execute(self, sql, params=None): self.sql = sql
-    def fetchall(self): return [] if "review_action" in self.sql else self.rows
+    def fetchall(self):
+        if "narrative_summary from incident order by" in self.sql:
+            return [("A bus overturned near the canal",), ("A truck hit a tractor in fog",), ("Potholes on the main road",)]
+        return [] if "review_action" in self.sql else self.rows
 
 
 def test_the_older_rule_also_keeps_the_public_record():
-    row = (1, 2, 50.0, D, D, 1, 1, 0, 0, 0.95, 0.70, "machine_ok", "auto_published")
+    row = (1, 2, 50.0, D, D, 1, 1, 0, 0, 0.95, 0.70, "machine_ok", "auto_published",
+           "Ramesh Kumar, 45, died when a dumper hit his scooter", "Dumper hit scooter rider Ramesh Kumar, 45, who died",
+           "Sandi Road, Hardoi", "Sandi Road, Hardoi")
     conn = type("C", (), {"cursor": lambda self: _Cur([row])})()
     assert dedup.find_pairs(conn) == [(2, 1, 50.0)]
-    both_public = (*row[:11], "auto_published", "auto_published")
+    both_public = (*row[:11], "auto_published", "auto_published", *row[13:])
     conn = type("C", (), {"cursor": lambda self: _Cur([both_public])})()
     assert dedup.find_pairs(conn) == [(1, 2, 50.0)]          # as before: the more confident
 
@@ -230,6 +235,35 @@ def test_a_merge_logs_enough_to_undo_it():
     assert all(k in seen[0][0] for k in ("merged_defects", "merged_sources", "kept_defects_before"))
     assert seen[0][1] == (1, 2) and "delete" not in seen[0][0]           # read before anything moves
     assert '"merged_defects"' in seen[-1][1][1] and "review_action" in seen[-1][0]
+
+
+def test_the_older_rule_reads_the_two_accounts():
+    # 24 Dec 2026, real records: one shared pin for the whole colony of Sangam Vihar
+    pothole = "A delivery worker riding a motorcycle fell into an open, uncovered sewer on poorly maintained road late Sunday night"
+    crash = "A 25-year-old woman, Muskan, was killed and her six-year-old daughter critically injured when a DTC electric bus struck their auto"
+    again = "Muskan, 25, was killed and her daughter, six, critically injured as an electric DTC bus struck the auto at a red light"
+    visit = "Four members of one family died; a former MLA visited the mortuary"
+
+    def pairs(f1, i1, t1, f2, i2, t2):
+        row = (1, 2, 0.0, D, D, f1, f2, i1, i2, 0.9, 0.8, "auto", "machine_ok", t1, t2, "Sangam Vihar, Delhi", "Sangam Vihar, Delhi")
+        return dedup.find_pairs(type("C", (), {"cursor": lambda self: _Cur([row])})())
+    assert pairs(0, 0, pothole, 1, 1, crash) == []              # a death swallowed by a pothole story
+    assert pairs(1, 1, again, 1, 1, crash) == [(1, 2, 0.0)]
+    assert pairs(4, 0, visit, 4, 0, crash) == [(1, 2, 0.0)]     # same large toll: few words needed
+
+
+def test_a_merge_moves_watched_place_alerts_before_deleting():
+    # 24 Dec 2026: the clean-up stopped at #24661, a crash near a watched toll plaza
+    seen = []
+
+    class Cur(_Cur):
+        def execute(self, sql, params=None): seen.append(" ".join(sql.split()))
+        def fetchone(self): return [{"id": 2}]
+    conn = type("C", (), {"cursor": lambda self: Cur([]), "commit": lambda self: None})()
+    dedup.merge_incident(conn, 1, 2)
+    at = lambda start: next(i for i, q in enumerate(seen) if q.startswith(start))
+    assert "merged_watch_hits" in seen[0]
+    assert at("update watch_hit") < at("delete from watch_hit") < at("delete from incident where")
 
 
 def test_the_rule_is_on_only_for_states_whose_pairs_were_read():
