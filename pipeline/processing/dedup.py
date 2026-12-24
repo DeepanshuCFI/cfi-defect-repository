@@ -41,6 +41,14 @@ def is_same_crash(a: dict, b: dict, dist_m: float, spatial_window_m: float = 100
     return True
 
 
+def same_account(a: dict, b: dict, weights: dict[str, float]) -> bool:
+    """is_same_crash trusts pins, and records without a pin of their own share their town's:
+    on 24 Dec 2026 three deaths in the Sangam Vihar bus crash were merged into the pothole
+    video from the same colony. The summaries must tell one event, or both report the same
+    large toll (a condolence visit and a crash report share few words)."""
+    return big_toll_matches(a, b) or account_overlap(a, b, weights) >= SAME_ACCOUNT
+
+
 # ------------------------------------------------------------ one story, many papers
 # A big crash is covered by dozens of papers, and small outlets rewrite whatever a big
 # one publishes. Copied text is dropped at collection (simhash); a REWRITE is a new text
@@ -343,7 +351,9 @@ def find_pairs(conn) -> list[tuple[int, int, float]]:
           select a.id, b.id, ST_Distance(a.geom, b.geom),
                  a.crash_date, b.crash_date, a.fatalities, b.fatalities,
                  a.injuries, b.injuries, a.extraction_confidence, b.extraction_confidence,
-                 a.verification_status, b.verification_status
+                 a.verification_status, b.verification_status,
+                 a.narrative_summary, b.narrative_summary,
+                 a.location_text_best, b.location_text_best
           from incident a
           join incident b on a.id < b.id
             and a.crash_date is not null and b.crash_date is not null
@@ -351,11 +361,20 @@ def find_pairs(conn) -> list[tuple[int, int, float]]:
             and a.geom is not null and b.geom is not null
             and ST_DWithin(a.geom, b.geom, %s)""",
             (cfg["date_window_days"], cfg["spatial_window_m"]))
+        rows = cur.fetchall()
+        if not rows:
+            return []
+        # how telling each word is, from recent reports: "bus" says little, a name says a lot
+        cur.execute("select narrative_summary from incident order by id desc limit 5000")
+        # the pairs' own texts count too: an unknown word would weigh nothing
+        weights = word_weights([t or "" for (t,) in cur.fetchall()]
+                               + list({t or "" for r in rows for t in r[13:15]}))
         out = []
-        for (ida, idb, dist, da, db_, fa, fb, ia, ib, ca, cb, sa, sb) in cur.fetchall():
-            a = {"crash_date": da, "fatalities": fa, "injuries": ia}
-            b = {"crash_date": db_, "fatalities": fb, "injuries": ib}
-            if is_same_crash(a, b, dist, cfg["spatial_window_m"], cfg["date_window_days"]):
+        for (ida, idb, dist, da, db_, fa, fb, ia, ib, ca, cb, sa, sb, ta, tb, la, lb) in rows:
+            a = {"crash_date": da, "fatalities": fa, "injuries": ia, "summary": ta, "location": la}
+            b = {"crash_date": db_, "fatalities": fb, "injuries": ib, "summary": tb, "location": lb}
+            if (is_same_crash(a, b, dist, cfg["spatial_window_m"], cfg["date_window_days"])
+                    and same_account(a, b, weights)):
                 # the public record survives a merge with a hidden one; then confidence.
                 # (Two published reports vanished into hidden records before 22 Dec 2026.)
                 pub_a, pub_b = (s in ("human_approved", "auto_published") for s in (sa, sb))
