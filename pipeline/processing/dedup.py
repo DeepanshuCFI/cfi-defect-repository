@@ -75,6 +75,16 @@ def place_names(r: dict, other_towns: frozenset = frozenset()) -> frozenset:
     return frozenset((s.road | s.place) - s.weak)
 
 
+# "Saraura Kala" and "Saraura Khurd" are two villages: the greater and the lesser
+_TWIN = {"kala": "greater", "kalan": "greater", "buzurg": "greater", "bujurg": "greater",
+         "khurd": "lesser", "khurda": "lesser"}
+_STRUCTURE = re.compile(r"\b(over\s?bridge|fly\s?over|under\s?pass|bridge|culvert|pulia|setu|rob)\b", re.I)
+
+
+def _twins(r: dict) -> set:
+    return {_TWIN[w] for w in re.findall(r"[a-z]+", (r.get("location") or "").lower()) if w in _TWIN}
+
+
 def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     """By name, not by pin: every village without its own pin shares its town's, so two
     different places can lie 0 m apart. a/b carry "names" (place_names) and "location".
@@ -84,6 +94,10 @@ def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     na, nb = a["names"], b["names"]
     if not na or not nb:
         return False
+    if _twins(a) and _twins(b) and not _twins(a) & _twins(b):
+        return False
+    if exact and bool(_STRUCTURE.search(a.get("location") or "")) != bool(_STRUCTURE.search(b.get("location") or "")):
+        return False                            # the overbridge is not the ward road beside it
     small, large = (na, nb) if len(na) <= len(nb) else (nb, na)
     shared = [t for t in small if any(placematch.similar(t, u) for u in large)]
     if not any(not placematch._is_highway_ref(t) for t in shared):

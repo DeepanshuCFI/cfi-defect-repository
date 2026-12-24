@@ -148,6 +148,16 @@ def test_one_crash_described_from_two_villages_is_still_one():
                                       crash=D, f=2, i=1), 900)
 
 
+def test_twin_villages_and_a_bridge_beside_a_road_stay_apart():
+    pit = {"defects": ["potholes"], "state": "Uttar Pradesh", "district": "Sitapur"}
+    a = rec("Saraura Kala gram panchayat, Kasmanda block, Sitapur district", **pit)
+    assert not dedup.is_same_story(a, rec("Saraura Khurd village, Kasmanda block, Sitapur district", **pit), 0)
+    assert dedup.is_same_story(a, rec("Saraura Kalan village, Kasmanda block, Sitapur district", **pit), 0)
+    w = rec("Ward No. 43, Sipri Bazaar, Jhansi", **pit)
+    assert not dedup.is_same_story(w, rec("Sipri Bazar overbridge, Jhansi", **pit), 0)
+    assert dedup.is_same_story(w, rec("Sipri Bazar, Ward 43, Jhansi", **pit), 0)
+
+
 def test_a_highway_number_alone_is_not_a_place():
     a = rec("NH-27, Hardoi district", **UP)
     assert not dedup.is_same_story(a, rec("NH-27, Hardoi district", **UP), 0)
