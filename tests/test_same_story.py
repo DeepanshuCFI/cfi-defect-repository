@@ -169,8 +169,8 @@ def test_the_next_lane_of_a_locality_is_another_complaint():
 
 def test_a_report_printed_before_the_crash_is_about_another_crash():
     # NH-27 near the mineral barrier, Jhansi: a couple on 20 Aug, another rider on Saturday 22 Aug
-    a = _up("near khanij barrier, National Highway-27, Moth", "Jhansi", pub=date(2026, 8, 20), f=1, i=1)
-    b = _up("near khanij barrier, National Highway-27, Poonch", "Jhansi", pub=date(2026, 8, 22), crash=date(2026, 8, 22), f=1)
+    a = _up("near khanij barrier, National Highway-27, Moth", "Jhansi", pub=date(2026, 8, 20), crash=date(2026, 8, 20), f=1)
+    b = _up("near khanij barrier, National Highway-27, Poonch police station area", "Jhansi", pub=date(2026, 8, 22), crash=date(2026, 8, 22), f=1)
     assert not dedup.is_same_story(a, b, 0) and not dedup.is_same_story(b, a, 0)
     assert dedup.is_same_story(a, {**b, "crash_date": date(2026, 8, 20)}, 0)
 
