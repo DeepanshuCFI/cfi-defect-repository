@@ -64,7 +64,10 @@ UP = dict(state="Uttar Pradesh", district="Hardoi", defects=["potholes_or_broken
 
 def test_a_road_complaint_carried_by_two_papers_is_one_report():
     a = rec("Hardoi-Sandi road, between Sandi and Gyan Pravah, Hardoi district", **UP)
-    assert dedup.is_same_story(a, rec("Sandi-Hardoi road, Hardoi district", pub=date(2026, 12, 20), **UP), 0)
+    assert dedup.is_same_story(a, rec("Sandi-Hardoi road near Gyan Pravah", pub=date(2026, 12, 20), **UP), 0)
+    # Accepted miss: a bare road name also fits every other stretch of that road, so it
+    # stays separate. Leaving a repeat in is better than hiding a different complaint.
+    assert not dedup.is_same_story(a, rec("Sandi-Hardoi road, Hardoi district", pub=date(2026, 12, 20), **UP), 0)
 
 
 def test_two_roads_pinned_to_one_town_are_two_reports():
@@ -73,6 +76,25 @@ def test_two_roads_pinned_to_one_town_are_two_reports():
     assert not dedup.is_same_story(a, rec("Sandi-Shrimau road (towards Kannauj), Hardoi district", **UP), 0)
     same_road_other_defect = {**UP, "defects": ["no_street_lighting"]}
     assert not dedup.is_same_story(a, rec("Katra Billa area, Sandi-Hardoi road", **same_road_other_defect), 0)
+
+
+def test_without_a_pin_a_big_state_needs_the_same_district():
+    a = rec("near Rampur village", f=1, crash=D, state="Uttar Pradesh", district="Hardoi")
+    b = rec("Rampur village", f=1, crash=D, state="Uttar Pradesh", district="Sitapur")
+    assert not dedup.is_same_story(a, b, None)
+    assert dedup.is_same_story(a, {**b, "district": "Hardoi"}, None)
+    assert not dedup.is_same_story(a, {**b, "district": None}, None)
+
+
+def test_two_lanes_of_one_ward_are_two_complaints():
+    """Real UP pairs the first version merged (24 Dec 2026)."""
+    ward = dict(state="Uttar Pradesh", defects=["potholes_or_broken_surface"])
+    a = rec("Gali No. 8, Sharda Nagar, Ward No. 14, Saharanpur", district="Saharanpur", **ward)
+    assert not dedup.is_same_story(a, rec("Darbari wali gali, Sharda Nagar, Ward 14, Saharanpur", district="Saharanpur", **ward), 0)
+    s = rec("Panchkosi Parikrama Marg, Soron (teerth nagri), Kasganj", district="Kasganj", **ward)
+    assert not dedup.is_same_story(s, rec("Soron Ji, Kasganj", district="Kasganj", **ward), 0)
+    n = rec("Nadesar Chauraha (crossing), Varanasi", district="Varanasi", **ward)
+    assert dedup.is_same_story(n, rec("Nadesar Chauraha, Varanasi", district="Varanasi", **ward), 0)
 
 
 def test_a_highway_number_alone_is_not_a_place():

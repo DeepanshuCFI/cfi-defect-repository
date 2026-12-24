@@ -75,9 +75,12 @@ def place_names(r: dict, other_towns: frozenset = frozenset()) -> frozenset:
     return frozenset((s.road | s.place) - s.weak)
 
 
-def same_place(a: dict, b: dict) -> bool:
+def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     """By name, not by pin: every village without its own pin shares its town's, so two
-    different places can lie 0 m apart. a/b carry "names" (place_names) and "location"."""
+    different places can lie 0 m apart. a/b carry "names" (place_names) and "location".
+
+    exact: the names must match both ways. For complaints: one paper reports ward after
+    ward and lane after lane, and "Sharda Nagar, Ward 14" also fits every lane in it."""
     na, nb = a["names"], b["names"]
     if not na or not nb:
         return False
@@ -85,7 +88,8 @@ def same_place(a: dict, b: dict) -> bool:
     shared = [t for t in small if any(placematch.similar(t, u) for u in large)]
     if not any(not placematch._is_highway_ref(t) for t in shared):
         return False                            # "NH-27" alone is not a place
-    if len(shared) / len(small) < PLACE_SHARE:
+    total = len(small) + len(large) - len(shared) if exact else len(small)
+    if len(shared) / total < PLACE_SHARE:
         return False
     num_a, num_b = ({(k.lower(), n) for k, n in _NUMBERED.findall(r.get("location") or "")} for r in (a, b))
     for kind in {k for k, _ in num_a} & {k for k, _ in num_b}:
@@ -103,7 +107,13 @@ def is_same_story(a: dict, b: dict, dist_m: float | None) -> bool:
         return False
     if dist_m is not None and dist_m > STORY_KM * 1000:
         return False
-    if not same_place(a, b):
+    if dist_m is None and (a.get("state") or "").lower() != "delhi":
+        # no pin to compare: a big state has many villages of one name, so the district
+        # must be stated and equal (Delhi is one city, and papers name its districts loosely)
+        da, db_ = ((r.get("district") or "").strip().lower() for r in (a, b))
+        if not da or da != db_:
+            return False
+    if not same_place(a, b, exact=not (_toll(a) or _toll(b))):
         return False
     ca, cb = a.get("crash_date"), b.get("crash_date")
     dates_clash = bool(ca and cb and abs((ca - cb).days) > 1)
