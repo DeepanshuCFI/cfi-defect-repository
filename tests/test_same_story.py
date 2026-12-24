@@ -135,6 +135,15 @@ def test_a_disaster_needs_no_matching_account():
     assert not dedup.is_same_story(HAMDARD, rec("near Hamdard Red Light, Sangam Vihar", crash=D, f=2, i=1), 0, 0.05)
 
 
+def test_a_short_account_of_a_six_casualty_crash_still_matches():
+    """Kalindi Kunj, 13 Dec 2026: one paper gave two lines naming only the hospitals."""
+    a = rec("Kalindi Kunj, South-East Delhi", crash=date(2026, 12, 13), f=1, i=5, pub=date(2026, 12, 14))
+    assert dedup.is_same_story(a, rec("Kalindi Kunj, Delhi", f=1, i=6, pub=date(2026, 12, 14)), 0, 0.05)
+    assert dedup.is_same_story(a, rec("Kalindi Kunj area, Delhi", crash=date(2026, 12, 14), f=1, i=6,
+                                      pub=date(2026, 12, 15)), 0, 0.2)
+    assert not dedup.is_same_story(a, rec("Kalindi Kunj, Delhi", f=0, i=5, pub=date(2026, 12, 14)), 0, 0.05)
+
+
 def test_one_crash_described_from_two_villages_is_still_one():
     a = _up("Shambhuganj turn, Baksha police station area, Jaunpur", "Jaunpur", crash=D, f=2, i=1)
     assert dedup.is_same_story(a, _up("near Lakhaura Bazar, west of Shambhuganj, Baksha Thana area, Jaunpur", "Jaunpur",

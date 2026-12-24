@@ -144,6 +144,15 @@ def same_wording(a: dict, b: dict) -> bool:
     return shared / (len(wa) + len(wb) - shared) >= 0.4
 
 
+def big_toll_matches(a: dict, b: dict) -> bool:
+    """A toll too large to occur twice at one named place in three days, so a two-line
+    account needs no matching detail: three or more dead in both, or five or more
+    casualties with the same dead and nearly the same injured."""
+    fa, fb, ia, ib = (r.get(k) or 0 for k in ("fatalities", "injuries") for r in (a, b))
+    return (min(fa, fb) >= 3 and toll_compatible(a, b)) or (
+        min(fa + ia, fb + ib) >= 5 and fa == fb and abs(ia - ib) <= 1)
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[^\W_]{2,}", (text or "").lower()))
 
@@ -202,15 +211,15 @@ def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None 
     if bool(_toll(a)) != bool(_toll(b)):
         return False                            # a crash and a complaint about the road
     if _toll(a):
-        disaster = min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3 and toll_compatible(a, b)
-        if overlap is not None and overlap < SAME_ACCOUNT and not disaster:
+        if overlap is not None and overlap < SAME_ACCOUNT and not big_toll_matches(a, b):
             return False                        # same road, same week, another crash
         if not toll_compatible(a, b):
             # the first report of a disaster often says "several injured": same named
             # place, same stated date, one of the two a disaster -> an early count
             return bool(ca and cb and ca == cb and
                         max(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3)
-        if max(a.get("fatalities") or 0, b.get("fatalities") or 0) < 3 and not small_crash_place_ok(a, b):
+        small = max(a.get("fatalities") or 0, b.get("fatalities") or 0) < 3 and not big_toll_matches(a, b)
+        if small and not small_crash_place_ok(a, b):
             return False
         # a misread date must not split a disaster: nobody has two crashes with three or
         # more dead at one named place reported in the same three days
