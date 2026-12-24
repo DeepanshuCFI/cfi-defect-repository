@@ -75,6 +75,16 @@ def place_names(r: dict, other_towns: frozenset = frozenset()) -> frozenset:
     return frozenset((s.road | s.place) - s.weak)
 
 
+# "Saraura Kala" and "Saraura Khurd" are two villages: the greater and the lesser
+_TWIN = {"kala": "greater", "kalan": "greater", "buzurg": "greater", "bujurg": "greater",
+         "khurd": "lesser", "khurda": "lesser"}
+_STRUCTURE = re.compile(r"\b(over\s?bridge|fly\s?over|under\s?pass|bridge|culvert|pulia|setu|rob)\b", re.I)
+
+
+def _twins(r: dict) -> set:
+    return {_TWIN[w] for w in re.findall(r"[a-z]+", (r.get("location") or "").lower()) if w in _TWIN}
+
+
 def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     """By name, not by pin: every village without its own pin shares its town's, so two
     different places can lie 0 m apart. a/b carry "names" (place_names) and "location".
@@ -84,6 +94,10 @@ def same_place(a: dict, b: dict, exact: bool = False) -> bool:
     na, nb = a["names"], b["names"]
     if not na or not nb:
         return False
+    if _twins(a) and _twins(b) and not _twins(a) & _twins(b):
+        return False
+    if exact and bool(_STRUCTURE.search(a.get("location") or "")) != bool(_STRUCTURE.search(b.get("location") or "")):
+        return False                            # the overbridge is not the ward road beside it
     small, large = (na, nb) if len(na) <= len(nb) else (nb, na)
     shared = [t for t in small if any(placematch.similar(t, u) for u in large)]
     if not any(not placematch._is_highway_ref(t) for t in shared):
@@ -186,6 +200,11 @@ def account_overlap(a: dict, b: dict, weights: dict[str, float]) -> float:
 # 30 hand-read UP crash pairs, 24 Dec 2026: every true repeat scored 0.27 or more, five of
 # the six false ones 0.15 or less.
 SAME_ACCOUNT = 0.25
+# Complaints: one paper works through a locality lane by lane, in the same week and much the
+# same words. 45 least-alike of 216 public merges hand-read, 24 Dec 2026: four of the five
+# wrong ones scored under 0.30 AND one report named a spot the other did not. Identical
+# names may score low (a follow-up is a new text), so the score alone is not enough.
+SAME_COMPLAINT = 0.30
 
 
 def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None = None) -> bool:
@@ -221,9 +240,16 @@ def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None 
         small = max(a.get("fatalities") or 0, b.get("fatalities") or 0) < 3 and not big_toll_matches(a, b)
         if small and not small_crash_place_ok(a, b):
             return False
+        big = min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
+        if not big and ((ca and ca > b["published"]) or (cb and cb > a["published"])):
+            return False                        # printed before the other crash happened
         # a misread date must not split a disaster: nobody has two crashes with three or
         # more dead at one named place reported in the same three days
-        return not dates_clash or min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
+        return not dates_clash or big
+    if overlap is not None and overlap < SAME_COMPLAINT:
+        (sa, _), (sb, _) = _split_names(a), _split_names(b)
+        if _left_over(sa, sb) or _left_over(sb, sa):
+            return False                        # the next lane, not the same one
     return not dates_clash and bool(a["defects"] & b["defects"]) and same_wording(a, b)
 
 
@@ -238,7 +264,6 @@ def keep_order(r: dict) -> tuple:
 
 def find_story_pairs(conn, states: list[str], lookback_days: int = 45) -> list[tuple]:
     """(keep_id, merge_id, dist_m or None) for `states` (config dedup.same_story_states)."""
-    from pipeline.processing.geocode import _other_towns
     with conn.cursor() as cur:
         cur.execute("""
           select i.id, a.published_at::date, i.crash_date, i.fatalities, i.injuries,
@@ -250,16 +275,25 @@ def find_story_pairs(conn, states: list[str], lookback_days: int = 45) -> list[t
           from incident i join source_article a on a.id = i.primary_source_id
           where i.admin_state = any(%s) and i.verification_status <> 'rejected'
             and a.published_at > now() - make_interval(days => %s)""", (states, lookback_days))
-        rows = cur.fetchall()
-    recs = []
-    for (iid, pub, cd, f, j, loc, road, dist, st, status, conf, lat, lon, defects, summary) in rows:
-        r = {"id": iid, "published": pub, "crash_date": cd, "fatalities": f, "injuries": j,
-             "location": loc, "road_name": road, "district": dist, "state": st,
-             "status": status, "confidence": conf, "lat": lat, "lon": lon,
-             "summary": summary, "located": lat is not None, "defects": set(defects or []) - NOT_DEFECTS}
-        r["names"] = place_names(r, _other_towns(st))
-        recs.append(r)
-    recs.sort(key=lambda r: (r["published"], r["id"]))
+        recs = [story_record(row) for row in cur.fetchall()]
+    return drop_kept_apart(story_pairs(recs), kept_apart(conn))
+
+
+def story_record(row: tuple) -> dict:
+    """One row of the query above, with the names that identify its spot."""
+    from pipeline.processing.geocode import _other_towns
+    (iid, pub, cd, f, j, loc, road, dist, st, status, conf, lat, lon, defects, summary) = row
+    r = {"id": iid, "published": pub, "crash_date": cd, "fatalities": f, "injuries": j,
+         "location": loc, "road_name": road, "district": dist, "state": st,
+         "status": status, "confidence": conf, "lat": lat, "lon": lon,
+         "summary": summary, "located": lat is not None, "defects": set(defects or []) - NOT_DEFECTS}
+    r["names"] = place_names(r, _other_towns(st))
+    return r
+
+
+def story_pairs(recs: list[dict]) -> list[tuple]:
+    """Every pair of records that is one story (pure): (keep_id, merge_id, dist_m or None)."""
+    recs = sorted(recs, key=lambda r: (r["published"], r["id"]))
     weights = word_weights([r["summary"] or "" for r in recs])
     out = []
     for x, a in enumerate(recs):
@@ -272,7 +306,7 @@ def find_story_pairs(conn, states: list[str], lookback_days: int = 45) -> list[t
             if is_same_story(a, b, dist) and is_same_story(a, b, dist, account_overlap(a, b, weights)):
                 keep, merge = sorted((a, b), key=keep_order)
                 out.append((keep["id"], merge["id"], dist))
-    return drop_kept_apart(out, kept_apart(conn))
+    return out
 
 
 def _metres(a: dict, b: dict) -> float:
@@ -332,7 +366,17 @@ def find_pairs(conn) -> list[tuple[int, int, float]]:
 
 def merge_incident(conn, keep_id: int, merge_id: int) -> None:
     with conn.cursor() as cur:
-        cur.execute("select row_to_json(i) from incident i where id=%s", (merge_id,))
+        # everything needed to undo the merge: the record, its defects and its sources, and
+        # the defects the surviving record had before it took these over
+        cur.execute("""
+          select to_jsonb(i) || jsonb_build_object(
+            'merged_defects', (select coalesce(jsonb_agg(to_jsonb(d)), '[]') from incident_defect d
+                               where d.incident_id = i.id),
+            'merged_sources', (select coalesce(jsonb_agg(to_jsonb(s)), '[]') from incident_source s
+                               where s.incident_id = i.id),
+            'kept_defects_before', (select coalesce(jsonb_agg(to_jsonb(d)), '[]') from incident_defect d
+                                    where d.incident_id = %s))
+          from incident i where i.id = %s""", (keep_id, merge_id))
         before = cur.fetchone()[0]
         # sources across (match_confidence 0.9 = auto-merged)
         cur.execute("""
@@ -357,16 +401,18 @@ def merge_incident(conn, keep_id: int, merge_id: int) -> None:
     conn.commit()
 
 
-def run(max_rounds: int = 4) -> dict:
+def run(max_rounds: int = 4, story_days: int = 45) -> dict:
     """Merge until stable. Pairs are recomputed each round because merges are
-    transitive (A~B, B~C: after B->A, C must re-pair against A, not the dead B)."""
+    transitive (A~B, B~C: after B->A, C must re-pair against A, not the dead B).
+    story_days: how far back the same-story rule looks; the nightly 45 is enough once
+    older records have been through it (recompute --story-days N, once per new state)."""
     merged = found = 0
     with connect() as conn:
         states = configload.settings()["dedup"].get("same_story_states") or []
         for _ in range(max_rounds):
             pairs = find_pairs(conn)
             if states:
-                pairs += find_story_pairs(conn, states)
+                pairs += find_story_pairs(conn, states, story_days)
             found += len(pairs)
             if not pairs:
                 break

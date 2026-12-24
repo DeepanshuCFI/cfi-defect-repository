@@ -150,6 +150,33 @@ def test_one_crash_described_from_two_villages_is_still_one():
                                       crash=D, f=2, i=1), 900)
 
 
+def test_twin_villages_and_a_bridge_beside_a_road_stay_apart():
+    pit = {"defects": ["potholes"], "state": "Uttar Pradesh", "district": "Sitapur"}
+    a = rec("Saraura Kala gram panchayat, Kasmanda block, Sitapur district", **pit)
+    assert not dedup.is_same_story(a, rec("Saraura Khurd village, Kasmanda block, Sitapur district", **pit), 0)
+    assert dedup.is_same_story(a, rec("Saraura Kalan village, Kasmanda block, Sitapur district", **pit), 0)
+    w = rec("Ward No. 43, Sipri Bazaar, Jhansi", **pit)
+    assert not dedup.is_same_story(w, rec("Sipri Bazar overbridge, Jhansi", **pit), 0)
+    assert dedup.is_same_story(w, rec("Sipri Bazar, Ward 43, Jhansi", **pit), 0)
+
+
+def test_the_next_lane_of_a_locality_is_another_complaint():
+    pit = {"defects": ["potholes"], "state": "Uttar Pradesh", "district": "Pratapgarh"}
+    a = rec("Garahiya village to Amargarh Bazar link road, Aspur Deosara", **pit)
+    b = rec("Amargarh-Raja Bazar road, Aspur Devsara block", **pit)
+    assert dedup.is_same_story(a, b, 0, 0.45) and not dedup.is_same_story(a, b, 0, 0.13)
+    c = rec("Rasalganj Market Road, Ward-42, Aligarh", **{**pit, "district": "Aligarh"})
+    assert dedup.is_same_story(c, rec("Rasalganj Road, Ward No. 42, Aligarh", **{**pit, "district": "Aligarh"}), 0, 0.16)
+
+
+def test_a_report_printed_before_the_crash_is_about_another_crash():
+    # NH-27 near the mineral barrier, Jhansi: a couple on 20 Aug, another rider on Saturday 22 Aug
+    a = _up("near khanij barrier, National Highway-27, Moth", "Jhansi", pub=date(2026, 8, 20), crash=date(2026, 8, 20), f=1)
+    b = _up("near khanij barrier, National Highway-27, Poonch police station area", "Jhansi", pub=date(2026, 8, 22), crash=date(2026, 8, 22), f=1)
+    assert not dedup.is_same_story(a, b, 0) and not dedup.is_same_story(b, a, 0)
+    assert dedup.is_same_story(a, {**b, "crash_date": date(2026, 8, 20)}, 0)
+
+
 def test_a_highway_number_alone_is_not_a_place():
     a = rec("NH-27, Hardoi district", **UP)
     assert not dedup.is_same_story(a, rec("NH-27, Hardoi district", **UP), 0)
@@ -178,6 +205,40 @@ def test_the_older_rule_also_keeps_the_public_record():
     both_public = (*row[:11], "auto_published", "auto_published")
     conn = type("C", (), {"cursor": lambda self: _Cur([both_public])})()
     assert dedup.find_pairs(conn) == [(1, 2, 50.0)]          # as before: the more confident
+
+
+def _row(iid, pub, crash, f, i, loc, status="machine_ok", conf=0.9, summary="", defects=None):
+    return (iid, pub, crash, f, i, loc, None, "Hardoi", "Uttar Pradesh", status, conf, 27.4, 80.1, defects, summary)
+
+
+def test_pairs_come_out_with_the_public_record_kept():
+    text = "A sugarcane tractor trolley overturned on wedding guests returning to Bilgram, killing labourer"
+    rows = [_row(1, D, D, 1, 2, "near Gyan Pravah school, Sandi-Hardoi road", summary=text),
+            _row(2, D, D, 1, 2, "Gyan Pravah school, Sandi-Hardoi road", "auto_published", 0.7, text + " Ramu"),
+            _row(3, date(2026, 12, 28), None, 1, 2, "near Gyan Pravah school, Sandi-Hardoi road", summary=text)]
+    other = "Residents say street light number {0} on lane {0} has stayed dark since week {0}"
+    rows += [_row(10 + n, D, None, 0, 0, f"Lane {n}, Ward {n}", summary=other.format(n)) for n in range(40)]
+    assert [p[:2] for p in dedup.story_pairs([dedup.story_record(r) for r in rows])] == [(2, 1)]  # 3: a week later
+
+
+def test_a_merge_logs_enough_to_undo_it():
+    seen = []
+
+    class Cur(_Cur):
+        def execute(self, sql, params=None): seen.append((sql, params))
+        def fetchone(self): return [{"id": 2, "merged_defects": [{"defect_type": "potholes"}]}]
+    conn = type("C", (), {"cursor": lambda self: Cur([]), "commit": lambda self: None})()
+    dedup.merge_incident(conn, 1, 2)
+    assert all(k in seen[0][0] for k in ("merged_defects", "merged_sources", "kept_defects_before"))
+    assert seen[0][1] == (1, 2) and "delete" not in seen[0][0]           # read before anything moves
+    assert '"merged_defects"' in seen[-1][1][1] and "review_action" in seen[-1][0]
+
+
+def test_the_rule_is_on_only_for_states_whose_pairs_were_read():
+    import json
+    import pathlib
+    cfg = json.loads((pathlib.Path(__file__).parent.parent / "config/config_settings.json").read_text())
+    assert cfg["settings"]["dedup"]["same_story_states"] == ["Delhi"]
 
 
 def test_refusal_pages_are_not_articles():
