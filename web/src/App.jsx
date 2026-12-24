@@ -144,6 +144,11 @@ export default function App() {
   const relaxFilter = k => setFilters(f => ({ ...f, [k]: typeof f[k] === 'boolean' ? false : '' }))
   const showPlace = () => setFilters(f => placeOnly(f))
   const pick = f => { setSelected(f); setFocusTarget(f); setQuery(''); if (mobile) setSheet('peek') }
+  // the map fills the screen and has no footer, so the privacy note sits at the end of Method
+  const openPrivacy = () => {
+    setTab('method')
+    requestAnimationFrame(() => document.getElementById('privacy')?.scrollIntoView({ block: 'center' }))
+  }
   const openFromRankings = f => { setSelected(f); setFocusTarget(f); setTab('map'); setSheet('peek') }
 
   const filterPanel = (
@@ -205,6 +210,7 @@ export default function App() {
         <b className="text-warn font-heading text-[10.5px] tracking-widest shrink-0">AS REPORTED</b>
         <span className="truncate">Reports as published in news media · a marker is a named road, village or town, not a surveyed point · absence of data is absence of coverage</span>
         <button onClick={() => setTab('method')} className="text-brand hover:underline cursor-pointer shrink-0 ml-auto">How we work</button>
+        <button onClick={openPrivacy} className="text-brand hover:underline cursor-pointer shrink-0">Privacy</button>
       </div>
 
       {tab === 'map' && !mobile && (
@@ -585,6 +591,14 @@ function Method({ meta, coverage, onUnmapped }) {
           {' '}{plural(meta.hotspots, 'location')} · {plural(meta.incidents, 'public report')}
           {meta.unmapped != null ? ` (${meta.mapped.toLocaleString('en-IN')} on the map, ${meta.unmapped.toLocaleString('en-IN')} listed without a marker)` : ''} · Crashfree India (Vision Zero Trust).
           Cite as: Crashfree India, National Road-Infrastructure Defect Repository, as of {fmtDate(meta.generated_at)}.
+        </p>
+        <p id="privacy" className="text-[13px] leading-relaxed text-muted-foreground mt-4 pt-4 border-t border-border">
+          <b className="text-foreground">Privacy:</b> this site uses Google Analytics, which sets cookies, to count visits and
+          see how the map is used, including the filters and locations people open. We do not ask for your name or contact
+          details here, and corrections go from your own email app. You can block cookies in your browser and the site will
+          still work.{' '}
+          <a href="https://crashfreeindia.org/privacy-policy" target="_blank" rel="noopener noreferrer"
+            className="text-brand underline underline-offset-2">Read our privacy policy</a>
         </p>
       </div>
     </div>
