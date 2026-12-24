@@ -57,7 +57,7 @@
       "date_window_days": 1,
       "spatial_window_m": 1000,
       "simhash_hamming_max": 3,
-      "same_story_states": ["Delhi", "Haryana"],
+      "same_story_states": ["Uttar Pradesh", "Bihar", "Rajasthan", "Delhi", "Haryana"],
       "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi and Haryana start with it (24 Dec 2026). Adding a state that is already public changes its counts, so that needs the owner's go and a dry run first."
     },
     "geocoding": {
