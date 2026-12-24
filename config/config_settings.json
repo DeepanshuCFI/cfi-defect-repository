@@ -56,7 +56,9 @@
     "dedup": {
       "date_window_days": 1,
       "spatial_window_m": 1000,
-      "simhash_hamming_max": 3
+      "simhash_hamming_max": 3,
+      "same_story_states": ["Delhi"],
+      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi only since 24 Dec 2026: applying it to the other states changes public counts, so it needs the owner's go and a dry run first."
     },
     "ingestion": {
       "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi"],
