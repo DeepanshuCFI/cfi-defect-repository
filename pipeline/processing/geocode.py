@@ -439,6 +439,28 @@ def _named_place_hit(location: str, district: str | None, state: str | None) -> 
     return None
 
 
+def _spot_hit(location: str, district: str | None, state: str | None,
+              town: str = "") -> dict | None:
+    """The village, neighbourhood or junction the article names, when the map gave only the
+    town. Two of that name more than ROAD_PLACE_KM apart: no telling which, so None."""
+    tail = ", ".join(x for x in (district, state) if x)
+    for phrase, words in placematch.spot_phrases(location, district, state,
+                                                 _other_towns(state))[:3]:
+        if words <= placematch.name_tokens(town):
+            continue                            # the town again, not a spot in it
+        hits = [h for h in _candidates(f"{phrase}, {tail}" if tail else phrase)
+                if _in_india(h["lat"], h["lon"]) and _state_ok(h["state"], state)
+                and (h["state"] or "").strip() and _district_ok(h.get("district", ""), district)
+                and (h.get("district") or "").strip()]
+        for test in (placematch.is_named_place, placematch.is_same_spot):
+            found = [h for h in hits if test(words, h)]
+            if found:
+                if all(_km(found[0], h) <= ROAD_PLACE_KM for h in found[1:]):
+                    return found[0]
+                break
+    return None
+
+
 NO_PIN = {"lat": None, "lon": None, "geocode_confidence": None, "geocode_method": None,
           "geocode_qualifier": None, "display_name": None,
           "geocode_precision": None, "geocode_match": None}
@@ -492,6 +514,13 @@ def geocode(location_text: str, road_name: str | None = None,
                 if place and _km(place, hit) > ROAD_PLACE_KM:
                     hit, precision, word = place, "locality", place["name"]
                     lat, lon = hit["lat"], hit["lon"]
+            if precision == "town" and _place_check(admin_state):
+                # The middle of the town, though the article names the spot: 25 Dec 2026,
+                # IFFCO Chowk and IMT Manesar both went to the centre of Gurugram.
+                spot = _spot_hit(location_text, admin_district, admin_state, hit.get("name") or "")
+                if spot:
+                    hit, precision, word = spot, "locality", spot["name"]
+                    lat, lon = hit["lat"], hit["lon"]
             conf = PRECISION_CONF[precision]
             # NOTE: geocode_method is CHECK-constrained to a controlled vocabulary — the
             # guard signal goes in geocode_qualifier, never as a method suffix (that bug
@@ -521,6 +550,13 @@ def geocode(location_text: str, road_name: str | None = None,
                     "geocode_precision": precision,
                     "geocode_match": (placematch.pinned_name(stated, hit, precision)
                                       or word or "")[:120]}
+    spot = _spot_hit(location_text, admin_district, admin_state) \
+        if admin_district and _place_check(admin_state) else None
+    if spot:
+        return {"lat": spot["lat"], "lon": spot["lon"], "geocode_confidence": PRECISION_CONF["locality"],
+                "geocode_method": "landmark_district", "geocode_qualifier": None,
+                "display_name": spot["display"], "geocode_precision": "locality",
+                "geocode_match": spot["name"][:120]}
     if highway_only:
         return {**NO_PIN, "geocode_precision": "highway", "geocode_match": highway_only[:120]}
     return dict(NO_PIN)

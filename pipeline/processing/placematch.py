@@ -219,6 +219,37 @@ def is_named_place(words: set[str], hit: dict) -> bool:
         and len(said) * 3 >= len(words) * 2
 
 
+_PART_OF = re.compile(r"\b(?:industrial|area|flyover|underpass|village|main|gate|railway|toll|plaza|metro|station|bus|"
+                      r"stand|police|crossing|bridge|canal|town|gaon|opp|opposite|near|behind|outside|no|imt)\b\.?", re.I)
+
+
+def spot_phrases(location: str | None, district: str | None, state: str | None,
+                 other_towns: frozenset = frozenset()) -> list[tuple[str, set[str]]]:
+    """What to look up before settling for the middle of the town: 'IMT Manesar industrial
+    area' -> manesar, 'IFFCO Chowk flyover' -> iffco chowk. A name that is also a town in
+    another state counts only when the article calls it a village or colony."""
+    admin, out = name_tokens(state) | name_tokens(district) | {"outer", "trans"}, []
+    for part in _SEGMENT.split(_plain(location)):
+        for seg in (_SIDE.split(part) if _ROAD_WORD.search(part) else [part]):
+            phrase = " ".join(_PART_OF.sub(" ", seg).split())
+            words = name_tokens(phrase) - admin
+            if not words or _ROAD_WORD.search(phrase) or words <= COMMON_NAMES:
+                continue
+            if words <= other_towns and not _SETTLEMENT.search(seg):
+                continue
+            out.append((phrase, words))
+    return out
+
+
+def is_same_spot(words: set[str], hit: dict) -> bool:
+    """A landmark or junction filed as a street under exactly the name the article uses."""
+    name = _PART_OF.sub(" ", hit.get("name") or "")
+    got = name_tokens(name)
+    return (hit.get("ftype") or "").lower() == "street" and not _ROAD_WORD.search(name) \
+        and bool(got) and all(any(similar(w, g) for w in words) for g in got) \
+        and all(any(similar(w, g) for g in got) for w in words)
+
+
 def pinned_name(stated: Stated, hit: dict, precision: str | None) -> str:
     """The name to show for what a pin was accepted on (pure).
 

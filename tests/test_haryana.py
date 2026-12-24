@@ -137,3 +137,45 @@ def test_a_road_far_from_the_named_village_gives_way_to_it(monkeypatch):
 
 def test_the_live_states_keep_their_pins_until_the_owner_says_so(monkeypatch):
     assert _far_road(monkeypatch, "Uttar Pradesh")["geocode_match"] == "Phirni Road"
+
+
+# ------------------------------------------------------- the named spot before the town centre
+def _town_first(monkeypatch, location, spots, state="Haryana"):
+    from pipeline.processing import geocode as g
+    base = {"state": state, "district": "Gurugram", "display": "", "span_km": 0.5, "ctx": {}, "alts": []}
+    town = {**base, "lat": 28.4647, "lon": 77.0296, "name": "Gurugram", "ftype": "place"}
+    found = [{**base, "lat": la, "lon": lo, "name": n, "ftype": f} for n, f, la, lo in spots]
+    key = spots[0][0].split()[-1].lower()
+    monkeypatch.setattr(g, "_candidates", lambda q: found if key in q.lower().split(",")[0] else [town])
+    monkeypatch.setattr(g, "_variants", lambda *a: [("Gurugram, Haryana", "landmark_district", .8)])
+    monkeypatch.setattr(g.placematch, "evidence", lambda stated, hit: ("town", "gurugram"))
+    got = g.geocode(location, None, None, "Gurugram", state)
+    return got["geocode_precision"], got["geocode_match"], got["lat"]
+
+
+def test_a_named_industrial_town_beats_the_city_centre(monkeypatch):
+    got = _town_first(monkeypatch, "IMT Manesar industrial area, Gurugram, Haryana",
+                      [("Manesar", "locality", 28.355, 76.938)])
+    assert got == ("locality", "Manesar", 28.355)
+
+
+def test_a_junction_filed_as_a_street_counts_only_under_its_exact_name(monkeypatch):
+    from pipeline.processing import placematch as pm
+    assert pm.is_same_spot({"signature", "tower"}, {"name": "Near Signature Tower", "ftype": "street"})
+    assert not pm.is_same_spot({"signature", "tower"}, {"name": "DLF Tower 10th Road", "ftype": "street"})
+    assert not pm.is_same_spot({"signature", "tower"}, {"name": "Tower", "ftype": "street"})
+
+
+def test_two_places_of_one_name_far_apart_leave_the_town_pin(monkeypatch):
+    got = _town_first(monkeypatch, "near Sultanpur village, Gurugram, Haryana",
+                      [("Sultanpur", "locality", 28.461, 76.871), ("Sultanpur", "locality", 28.437, 77.100)])
+    assert got[0] == "town"
+
+
+def test_the_town_named_again_is_not_a_spot_in_it(monkeypatch):
+    assert _town_first(monkeypatch, "Ward 9, Gurugram, Haryana", [("Gurugram", "locality", 28.40, 77.0)])[0] == "town"
+
+
+def test_live_states_keep_the_town_pin_until_the_owner_says_so(monkeypatch):
+    got = _town_first(monkeypatch, "IMT Manesar industrial area, Gurugram", [("Manesar", "locality", 28.355, 76.938)], "Uttar Pradesh")
+    assert got[0] == "town"
