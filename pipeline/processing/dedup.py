@@ -200,6 +200,11 @@ def account_overlap(a: dict, b: dict, weights: dict[str, float]) -> float:
 # 30 hand-read UP crash pairs, 24 Dec 2026: every true repeat scored 0.27 or more, five of
 # the six false ones 0.15 or less.
 SAME_ACCOUNT = 0.25
+# Complaints: one paper works through a locality lane by lane, in the same week and much the
+# same words. 45 least-alike of 216 public merges hand-read, 24 Dec 2026: four of the five
+# wrong ones scored under 0.30 AND one report named a spot the other did not. Identical
+# names may score low (a follow-up is a new text), so the score alone is not enough.
+SAME_COMPLAINT = 0.30
 
 
 def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None = None) -> bool:
@@ -238,6 +243,10 @@ def is_same_story(a: dict, b: dict, dist_m: float | None, overlap: float | None 
         # a misread date must not split a disaster: nobody has two crashes with three or
         # more dead at one named place reported in the same three days
         return not dates_clash or min(a.get("fatalities") or 0, b.get("fatalities") or 0) >= 3
+    if overlap is not None and overlap < SAME_COMPLAINT:
+        (sa, _), (sb, _) = _split_names(a), _split_names(b)
+        if _left_over(sa, sb) or _left_over(sb, sa):
+            return False                        # the next lane, not the same one
     return not dates_clash and bool(a["defects"] & b["defects"]) and same_wording(a, b)
 
 

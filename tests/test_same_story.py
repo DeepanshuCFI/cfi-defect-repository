@@ -158,6 +158,15 @@ def test_twin_villages_and_a_bridge_beside_a_road_stay_apart():
     assert dedup.is_same_story(w, rec("Sipri Bazar, Ward 43, Jhansi", **pit), 0)
 
 
+def test_the_next_lane_of_a_locality_is_another_complaint():
+    pit = {"defects": ["potholes"], "state": "Uttar Pradesh", "district": "Pratapgarh"}
+    a = rec("Garahiya village to Amargarh Bazar link road, Aspur Deosara", **pit)
+    b = rec("Amargarh-Raja Bazar road, Aspur Devsara block", **pit)
+    assert dedup.is_same_story(a, b, 0, 0.45) and not dedup.is_same_story(a, b, 0, 0.13)
+    c = rec("Rasalganj Market Road, Ward-42, Aligarh", **{**pit, "district": "Aligarh"})
+    assert dedup.is_same_story(c, rec("Rasalganj Road, Ward No. 42, Aligarh", **{**pit, "district": "Aligarh"}), 0, 0.16)
+
+
 def test_a_highway_number_alone_is_not_a_place():
     a = rec("NH-27, Hardoi district", **UP)
     assert not dedup.is_same_story(a, rec("NH-27, Hardoi district", **UP), 0)
