@@ -20,7 +20,7 @@ matched says how precise the pin is, which is what the map must show:
     locality  the hit is, or lies inside, a named village or neighbourhood that matches
     town      the hit is a named town (the provider's "place": a town and its
               surrounding tehsil, typically tens of km across) that matches
-    highway   only a numbered highway matched: the right road, an arbitrary point on
+    highway   only a highway matched, by number or by name: the right road, an arbitrary point on
               it, so no pin at all
 
 "locality" and "town" are both shown to readers as an AREA; they are kept apart
@@ -95,6 +95,8 @@ _WORD = re.compile(r"[a-z0-9]+")
 MIN_TOKEN = 4          # shorter words (ram, pur, new) match too much to be evidence
 SIMILAR_AT = 0.84      # sahpur ~ shahpur ~ shahapur; bilgram ~ bilgraam
 AREA_FTYPES = frozenset({"place", "locality", "neighborhood"})
+# A long road known by name instead of number: "Delhi Jaipur Highway", "Dwarka Expressway".
+_LONG_ROAD = re.compile(r"\b(highway|hwy|expressway|expwy|expy|e-way)\b", re.I)
 PRECISIONS = ("spot", "road", "locality", "town", "highway")   # the stored vocabulary
 PINNED = frozenset({"spot", "road", "locality", "town"})        # classes that carry a pin
 STREET_FTYPES = frozenset({"street", "address"})
@@ -217,6 +219,13 @@ def evidence(stated: Stated, hit: dict) -> tuple[str | None, str | None]:
 
     if ftype in STREET_FTYPES:
         on_road = _matches(stated.road, name)
+        if ftype != "address" and _LONG_ROAD.search(name or "") and not near:
+            # The right road, an arbitrary point on it, exactly like NH-48: "IFFCO Chowk
+            # flyover, Delhi-Jaipur Highway" was pinned 15 km away (24 Dec 2026). It pins
+            # only where the hit lies in a village or neighbourhood the article names;
+            # otherwise the ladder goes on to the town.
+            words = on_road or _matches(stated.place, name)
+            return ("highway", words[0]) if words else (None, None)
         named = [t for t in on_road if t not in stated.weak and not _is_highway_ref(t)]
         if named:
             return ("spot" if ftype == "address" else "road"), named[0]

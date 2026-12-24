@@ -78,3 +78,25 @@ def test_one_public_name_per_district_and_other_states_untouched():
     assert district_label(None, "Haryana", "Gurgaon") == "Gurgaon"
     assert district_label(names, "_note", "x") == "x"
     assert set(names["Haryana"].values()) <= set(_districts())
+
+
+# ------------------------------------------------------------------ highways known by name
+def _pin(location, road, name, ftype="street", **ctx):
+    from pipeline.processing import placematch as pm
+    stated = pm.stated_names(location, road, None, "Gurugram", "Haryana", frozenset({"gurugram", "jaipur"}))
+    return pm.evidence(stated, {"name": name, "ftype": ftype, "ctx": ctx})[0]
+
+
+def test_a_highway_name_alone_is_not_a_pin():
+    said = "IFFCO Chowk flyover, Delhi-Jaipur Highway, Gurugram, Haryana"
+    assert _pin(said, "Delhi-Jaipur Highway", "Nh 48 Delhi Jaipur Highway", place="Gurugram") == "highway"
+    assert _pin("Service road, Dwarka Expressway, Gurugram", "Dwarka Expressway", "Dwarka Expressway") == "highway"
+
+
+def test_a_highway_inside_the_named_village_still_pins():
+    said = "Near Narsinghpur, Delhi-Jaipur highway, Gurugram, Haryana"
+    assert _pin(said, "Delhi-Jaipur highway", "Delhi Jaipur Expy", locality="Narsinghpur") in ("road", "locality")
+
+
+def test_an_ordinary_road_pins_as_before():
+    assert _pin("Basai Road, Gurugram, Haryana", "Basai Road", "Basai Road", place="Gurugram") == "road"
