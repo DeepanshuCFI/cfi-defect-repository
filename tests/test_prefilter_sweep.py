@@ -159,3 +159,17 @@ def test_cmd_process_records_the_sweep(monkeypatch, tmp_path):
     from tests.test_core_logic import _run_cmd_process_on_empty_queue
     out = _run_cmd_process_on_empty_queue(monkeypatch, tmp_path)
     assert out["prefilter_swept"] == 0 and out["prefilter_scanned"] == 0
+
+
+def test_everyday_ways_of_saying_a_road_is_broken_pass_the_filter(real_vocab):
+    """25 Dec 2026: five of 231 stories the free filter dropped from the Haryana month were
+    real road stories told in words it did not know."""
+    for said in ("नेशनल हाईवे 148 बी पर सीवरेज के गंदे पानी ने दुकानदारों के कारोबार की रफ्तार थाम दी",
+                 "एक महीने में कैसे टूट गई करोड़ों की सड़क? गुरुग्राम",
+                 "सेक्टरों में लंबे समय से उखड़ी सड़कों और गड्डों की वजह से होने वाले झटकों",
+                 "शिलान्यास के सवा साल बाद भी सड़कों का निर्माण शुरू नहीं",
+                 "रिफ्लेक्टर खड़ी ट्रैक्टर-ट्रॉली से टकराई बाइक"):
+        assert prefilter.passes(said), said
+    for other in ("सेक्टर-89 में सातवीं मंजिल की बालकनी से गिरकर बच्ची", "बेटे के गम में परिवार पर दुखों का पहाड़ टूट पड़ा है",
+                  "रैन बसेरों की बदहाली, पानी-कंबल का अभाव"):
+        assert not prefilter.passes(other), other
