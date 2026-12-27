@@ -152,10 +152,11 @@ def test_ci_pins_the_cli_and_pings_with_the_same_lean_flags():
     assert "--system-prompt" in ping
 
 
-def test_the_daily_ceiling_is_about_six_hundred_calls():
+def test_the_daily_ceiling_is_about_seven_hundred_and_fifty_calls():
     """The notional ceiling divided by the per-call weight IS the day's call count.
-    The owner set it to about 600 on 20 Nov 2026 (it was about 297). This holds the
-    two numbers together: change either and the count a day silently moves."""
+    The owner set it to about 600 on 20 Nov 2026 (it was about 297) and to about 750 on
+    27 Dec 2026, when Delhi and Haryana were added. This holds the two numbers together:
+    change either and the count a day silently moves."""
     import json
     from pathlib import Path
     from pipeline import llmcost
@@ -165,4 +166,4 @@ def test_the_daily_ceiling_is_about_six_hundred_calls():
     price = cfg["models_pricing"].get("claude-opus-5", llmcost.FALLBACK_PRICE)
     typical_output = 505                           # measured, run #171
     per_call = (llm.CLI_OVERHEAD_TOKENS * price["in"] + typical_output * price["out"]) / 1e6
-    assert 550 <= ceiling / per_call <= 650, f"{ceiling / per_call:.0f} calls a day"
+    assert 700 <= ceiling / per_call <= 800, f"{ceiling / per_call:.0f} calls a day"

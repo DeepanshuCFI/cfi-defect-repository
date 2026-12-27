@@ -223,7 +223,7 @@ def adjudicate_batch(rows: list[tuple]) -> list[dict] | None:
         "record, nothing else — no prose, no markdown fence.",
         f"\nEach object: {{\"incident_id\": <int>, ...these fields}}:\n{schema}",
     ]
-    for (iid, loc, f, i, infra, ec, gc, summary, text, defects) in rows:
+    for (iid, loc, f, i, infra, ec, gc, summary, text, defects, _state) in rows:
         parts.append(
             f"\n===== RECORD {iid} =====\nFIRST-PASS EXTRACTION:\n"
             f"location: {loc}\ncasualties: {f} dead / {i} injured\n"
@@ -254,7 +254,7 @@ def cmd_adjudicate(args) -> None:
         cur.execute("""
           select r.id, r.location_text_best, r.fatalities, r.injuries, r.infra_implicated,
                  r.extraction_confidence, r.geocode_confidence, r.narrative_summary,
-                 a.clean_text
+                 a.clean_text, coalesce(r.admin_state, a.state)
           from incident r join source_article a on a.id = r.primary_source_id
           where a.clean_text is not null and r.verification_status = 'auto'
           order by r.id limit %s""", (args.limit,))
@@ -264,7 +264,7 @@ def cmd_adjudicate(args) -> None:
             cur.execute("""select defect_type, evidence_snippet from incident_defect
                            where incident_id=%s""", (r[0],))
             d = "; ".join(f"{dt}: “{ev[:100]}”" for dt, ev in cur.fetchall()) or "(none)"
-            rows.append((*r, d))
+            rows.append((*r[:9], d, r[9]))
         print(f"adjudicating {len(rows)} incident(s) · batch {args.batch}")
         if args.dry_run:
             print("dry run — nothing sent, nothing written")
@@ -297,6 +297,8 @@ def cmd_adjudicate(args) -> None:
                                 (iid,))
                     if cur.fetchone() is None:
                         action = None
+                    elif ar.held_for_check(row[10], configload.settings()["confidence_gate"]):
+                        action = None               # new reports from this state wait for a person
                 note_conf = v.get("confidence")
                 # NOT-YET-GEOCODED GUARD. decide() reads `geocode_conf or 0`, so a NULL
                 # (not yet geocoded) is indistinguishable from a bad pin and blocks

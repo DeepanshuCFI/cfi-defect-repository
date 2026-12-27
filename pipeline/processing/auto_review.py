@@ -110,6 +110,12 @@ def route_unresolved(geocode_conf: float | None, bar: float = GEOCODE_FLOOR) -> 
     return "needs_human" if (geocode_conf or 0) >= bar else "archived"
 
 
+def held_for_check(state: str | None, gate: dict) -> bool:
+    """Does a new report from this state wait for a person, whatever the verdict (pure)?
+    Config confidence_gate.hold_new_states."""
+    return (state or "").strip().lower() in {s.lower() for s in gate.get("hold_new_states") or []}
+
+
 def pending_query(gate: dict, limit: int) -> tuple[str, tuple]:
     """The adjudication queue: ONLY rows that could publish, best candidates first,
     oldest first within each group.
@@ -131,7 +137,7 @@ def pending_query(gate: dict, limit: int) -> tuple[str, tuple]:
     sql = f"""
       select r.id, r.location_text_best, r.fatalities, r.injuries, r.infra_implicated,
              r.extraction_confidence, r.geocode_confidence, r.narrative_summary,
-             a.clean_text
+             a.clean_text, coalesce(r.admin_state, a.state)
       from incident r
       join source_article a on a.id = r.primary_source_id
       where a.clean_text is not null and r.verification_status = 'auto'
@@ -201,6 +207,7 @@ def run(limit: int | None = None) -> dict:
         limit = default_limit()
     stats = {"reviewed": 0, "auto_published": 0, "rejected": 0, "machine_ok": 0,
              "left_for_human": 0, "archived": 0, "errors": 0, "parked_unpublishable": 0,
+             "held_for_check": 0,         # part of left_for_human: would have published
              "stopped_reason": None}      # why the loop ended early, if it did
     with connect() as conn, conn.cursor() as cur:
         stats["parked_unpublishable"] = park_unpublishable(cur)
@@ -208,10 +215,11 @@ def run(limit: int | None = None) -> dict:
         if stats["parked_unpublishable"]:
             print(f"  parked {stats['parked_unpublishable']} record(s) below the location "
                   f"bar — archived by rule, no adjudication call spent")
-        cur.execute(*pending_query(configload.settings()["confidence_gate"], limit))
+        gate = configload.settings()["confidence_gate"]
+        cur.execute(*pending_query(gate, limit))
         rows = cur.fetchall()
         from pipeline import llmcost
-        for (iid, loc, f, i, infra, ec, gc, summary, text) in rows:
+        for (iid, loc, f, i, infra, ec, gc, summary, text, state) in rows:
             if llmcost.over():
                 print(f"  BUDGET STOP in auto-review: ${llmcost.spent():.2f} >= "
                       f"${llmcost.budget():.2f} — remaining items wait for tomorrow")
@@ -256,6 +264,10 @@ def run(limit: int | None = None) -> dict:
                                    'no_infrastructure_defect_identified') limit 1""", (iid,))
                 if cur.fetchone() is None:
                     action = None
+            held = action == "auto_published" and held_for_check(state, gate)
+            if held:
+                action = None
+                stats["held_for_check"] += 1
             if action is None:
                 # adjudicate-once: route out of 'auto' so tomorrow's run doesn't pay to
                 # re-judge the same item. Humans get it only if they could publish it
@@ -268,7 +280,8 @@ def run(limit: int | None = None) -> dict:
                                'pipeline:auto_review','edit',%s::jsonb,%s)""",
                             (iid, _json.dumps(verdict),
                              f"auto-review -> {dest} (conf {verdict.get('confidence')}"
-                             f"{'' if dest == 'needs_human' else ', geocode below publish bar'}): "
+                             f"{'' if dest == 'needs_human' else ', geocode below publish bar'}"
+                             f"{f', passed; new {state} reports wait for a person' if held else ''}): "
                              f"{verdict.get('reason','')[:150]}"))
                 conn.commit()
                 stats["left_for_human" if dest == "needs_human" else "archived"] += 1

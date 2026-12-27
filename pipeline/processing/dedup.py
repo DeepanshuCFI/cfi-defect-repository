@@ -343,6 +343,27 @@ def drop_kept_apart(pairs: list[tuple], apart: set[frozenset]) -> list[tuple]:
     return [p for p in pairs if frozenset(p[:2]) not in apart]
 
 
+_PUBLIC = ("auto_published", "reviewed", "verified", "disputed")
+
+
+def drop_held(conn, pairs: list[tuple], states) -> list[tuple]:
+    """In a state whose new reports wait for a person (config confidence_gate.
+    hold_new_states), a published report does not take over an unchecked one: the merge
+    would put its defects, quotes and source on the public page. The pair joins on the
+    first run after the new report is published."""
+    if not pairs or not states:
+        return pairs
+    with conn.cursor() as cur:
+        cur.execute("""select id, verification_status = any(%s), lower(coalesce(admin_state, ''))
+                       from incident where id = any(%s)""",
+                    (list(_PUBLIC), sorted({i for p in pairs for i in p[:2]})))
+        info = {i: (pub, st) for i, pub, st in cur.fetchall()}
+    held = {s.lower() for s in states}
+    return [p for p in pairs if not any(
+        info.get(x, (False, ""))[0] and info[x][1] in held and not info.get(y, (False, ""))[0]
+        for x, y in (p[:2], p[1::-1]))]
+
+
 def find_pairs(conn) -> list[tuple[int, int, float]]:
     """Candidate (keep_id, merge_id, dist_m) pairs, keep = higher confidence."""
     cfg = configload.settings()["dedup"]
@@ -436,11 +457,14 @@ def run(max_rounds: int = 4, story_days: int = 45) -> dict:
     older records have been through it (recompute --story-days N, once per new state)."""
     merged = found = 0
     with connect() as conn:
-        states = configload.settings()["dedup"].get("same_story_states") or []
+        cfg = configload.settings()
+        states = cfg["dedup"].get("same_story_states") or []
+        hold = (cfg.get("confidence_gate") or {}).get("hold_new_states")
         for _ in range(max_rounds):
             pairs = find_pairs(conn)
             if states:
                 pairs += find_story_pairs(conn, states, story_days)
+            pairs = drop_held(conn, pairs, hold)
             found += len(pairs)
             if not pairs:
                 break

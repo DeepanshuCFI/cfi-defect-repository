@@ -99,8 +99,9 @@ def test_a_normal_days_arrivals_get_enough_reserve_to_be_judged(cli):
                                      float(proc.get("adjudication_reserve_cap", 0.5)))
     verdicts_affordable = ceiling * (1 - share) / llmcost.call_weight_usd()
     assert verdicts_affordable >= 200, f"only {verdicts_affordable:.0f} verdicts reserved"
-    old = llmcost.extraction_share(pending, ceiling, 0.015, 0.15, 0.5)
-    assert ceiling * (1 - old) / llmcost.call_weight_usd() < 100, "the fault this replaces"
+    then = 40.0                                     # the ceiling when this was found
+    old = llmcost.extraction_share(pending, then, 0.015, 0.15, 0.5)
+    assert then * (1 - old) / llmcost.call_weight_usd() < 100, "the fault this replaces"
 
 
 # ------------------------------------------------- the refusal seen on 24 Nov 2026

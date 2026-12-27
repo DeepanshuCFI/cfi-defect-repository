@@ -142,6 +142,22 @@ def attach_children(incidents: list[dict], defect_rows, source_rows, labels: dic
     return incidents
 
 
+def public_facts(members: list[dict]) -> dict:
+    """What a place shows, from its published reports only (pure): the top three defects,
+    the first and last crash date, the commonest road name. The hotspot row itself is
+    built from every report there, hidden ones included."""
+    seen: dict[str, list] = {}
+    for d in (d for m in members for d in m.get("defects") or []):
+        n, conf = seen.get(d["type"], (0, 0))
+        seen[d["type"]] = [n + 1, max(conf, d.get("conf") or 0)]
+    seen.pop("no_infrastructure_defect_identified", None)
+    dates = sorted(m["date"] for m in members if m.get("date"))
+    roads = [m["road_name"] for m in members if m.get("road_name")]
+    return {"defects": sorted(seen, key=lambda t: (-seen[t][0], -seen[t][1], t))[:3],
+            "first": dates[0] if dates else None, "last": dates[-1] if dates else None,
+            "road_name": max(sorted(set(roads)), key=roads.count) if roads else None}
+
+
 def config_value(cur, key: str):
     """One config_setting value: the DB's, or this checkout's when CONFIG_FROM_FILES=1
     (a demo of a branch that adds a state, before main has synced it)."""
@@ -183,6 +199,7 @@ def main() -> None:
         states, names = ingestion.get("daily_states", []), ingestion.get("district_names")
         coverage = {"states": states, "districts": covered_district_count(cur, states)}
         site = public_site_settings(config_value(cur, "public_site"))
+        held = set((config_value(cur, "confidence_gate") or {}).get("hold_new_states") or [])
         covered = lambda st: in_coverage(st, states, site["coverage_only"])   # noqa: E731
 
         # ---- hotspots (public members only) -> GeoJSON
@@ -297,6 +314,8 @@ def main() -> None:
             # how precisely this location is known, and the name it is pinned to
             f["properties"]["precision"] = hotspot_precision(members)
             f["properties"]["place"] = hotspot_place(members)
+            if f["properties"]["state"] in held:      # unchecked reports lend it nothing
+                f["properties"].update(public_facts(members))
         (OUT / "hotspots.geojson").write_text(json.dumps(
             {"type": "FeatureCollection", "features": feats}, ensure_ascii=False))
 

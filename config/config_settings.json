@@ -40,7 +40,9 @@
     "confidence_gate": {
       "extraction_confidence_min": 0.7,
       "geocode_confidence_min": 0.6,
-      "require_infra_implicated": true
+      "require_infra_implicated": true,
+      "hold_new_states": ["Delhi", "Haryana"],
+      "_hold_note": "States whose new reports wait for a person even when the automatic check would publish them (auto_review.held_for_check), as needs_human. A held report changes nothing public: it is not joined into a published one (dedup.drop_held) and lends no label, date or road name to its place (export_public.public_facts). Owner's decision, 27 Dec 2026: the hand-checked start scored 48 of 50, the automatic check alone 33 of 50. Take a state out of the list to publish it like the others."
     },
     "cluster_epsilon_m": {
       "NH": 300,
@@ -155,8 +157,8 @@
       "adjudication_new_allowance": 30,
       "adjudication_reserve_floor": 0.15,
       "adjudication_reserve_cap": 0.5,
-      "_cli_budget_note": "NOTIONAL runaway guard for LLM_BACKEND=cli, not a bill. The meter charges a fixed weight of 20k input tokens per call (about $0.0675 with the output), so this figure divided by that is the day's CALL COUNT: 40.0 ~= 590 calls a day, split between reading articles and judging records. Raised from 20.0 (about 297 calls) on 20 Nov 2026 on the owner's go, after lean calls cut real use to about 3,800 tokens a call (run #171); 590 calls is roughly a third of the tokens 297 calls took before. The subscription's own rate limit is the real backstop, and the job has a 360-minute cap.",
-      "llm_budget_usd_per_day_cli": 40.0
+      "_cli_budget_note": "NOTIONAL runaway guard for LLM_BACKEND=cli, not a bill. The meter charges a fixed weight of 20k input tokens per call (about $0.0675 with the output), so this figure divided by that is the day's CALL COUNT: 50.7 ~= 750 calls a day, split between reading articles and judging records. Raised from 20.0 (about 297 calls) on 20 Nov 2026 on the owner's go, after lean calls cut real use to about 3,800 tokens a call (run #171); 590 calls is roughly a third of the tokens 297 calls took before. Raised from 40.0 (about 590 calls) on 27 Dec 2026 on the owner's go, for Delhi and Haryana. The subscription's own rate limit is the real backstop, and the job has a 360-minute cap.",
+      "llm_budget_usd_per_day_cli": 50.7
     },
     "public_site": {
       "_note": "What the public site shows beyond the data itself (scripts/export_public.py). coverage_only: only covered states appear on the site and in its headline numbers. repeat_crash_flag: the red 'Repeat crashes' flag, withdrawn 16 Nov 2026 after the location audit.",
