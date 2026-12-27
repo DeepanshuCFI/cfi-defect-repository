@@ -151,6 +151,20 @@ def is_content_duplicate(cand_hash: str, existing_hashes, hamming_max: int = 3) 
     return any(h and hamming(cand_hash, h) <= hamming_max for h in existing_hashes)
 
 
+# What a site serves a machine instead of the story. Stored as text these pages look
+# like articles: the web address inside them ("...bus-accident...") passes the keyword
+# filter and each one costs a paid read. 253 of the first 1,000 Delhi pages (24 Dec 2026).
+_BLOCK_PAGE = re.compile(r"\s*(access denied\b|access to this resource on the server|"
+                         r"checking your browser|verifying that you are not a robot|"
+                         r"this website is using a security service|"
+                         r"sorry, you have been blocked)", re.I)
+
+
+def is_block_page(text: str) -> bool:
+    """A refusal page, not a story: starts with a known refusal and is short."""
+    return len(text or "") < 1500 and bool(_BLOCK_PAGE.match(text or ""))
+
+
 def fetch_article(url: str, delay_s: float = 2.0, timeout: int = 30) -> Fetched:
     if not robots_allowed(url):
         return Fetched(url, 0, "", "", "", None, None, blocked_by_robots=True)
@@ -164,6 +178,8 @@ def fetch_article(url: str, delay_s: float = 2.0, timeout: int = 30) -> Fetched:
     if len(ld) > len(clean):
         clean = ld
     clean = utf8_safe(clean)
+    if is_block_page(clean):
+        clean = ""                      # no article text: the caller marks it 'failed'
     meta = trafilatura.extract_metadata(html, date_config=date_settings())
     return Fetched(
         url=str(r.url), status=r.status_code, raw_html=html, clean_text=clean.strip(),

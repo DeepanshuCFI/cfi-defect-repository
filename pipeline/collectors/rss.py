@@ -13,8 +13,10 @@ import json
 import re
 import socket
 import threading
+import time
 import urllib.parse
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 import feedparser
 import httpx
@@ -97,8 +99,50 @@ def build_queries(district_row: dict, kw: dict[str, dict[str, list[str]]],
     return q
 
 
-def rss_url(query: str, lang: str, days: int = 7) -> str:
-    qq = urllib.parse.quote(f"{query} when:{days}d")
+def state_queries(cfg: dict | None, state: str, month: int,
+                  monsoon_months=()) -> tuple[list[tuple[str, str]], dict]:
+    """([(query, lang)], entry) for a state with its own search list, else ([], {}).
+
+    Some places are not written about by district. Delhi news says "Delhi", "outer
+    Delhi" or "Dwarka"; '"Central North Delhi" गड्ढे' finds nothing. Such a state carries
+    a list in config ingestion.state_queries (see the note there), matched by name
+    without regard to case."""
+    entry = next((v for k, v in (cfg or {}).items()
+                  if isinstance(v, dict) and k.lower() == state.lower()), None)
+    if not entry:
+        return [], {}
+    season = "monsoon" if month in (monsoon_months or ()) else "dry"
+    out: list[tuple[str, str]] = []
+    places, terms = entry.get("places") or {}, entry.get("place_terms") or {}
+    for part in ("year_round", season):
+        for lang, queries in (entry.get(part) or {}).items():
+            out += [(q, lang) for q in queries]
+        for lang, words in (terms.get(part) or {}).items():       # every place x every term
+            out += [(f'"{p}" {w}', lang) for w in words for p in places.get(lang, ())]
+    return list(dict.fromkeys(out)), entry
+
+
+def date_windows(start: date, end: date, slice_days: int) -> list[tuple[date, date]]:
+    """[(after, before)] covering start..end inclusive, newest first (pure).
+
+    One Google News feed stops at about 100 items, so a busy query asked for a whole
+    month returns the month's top 100. Asked in 5-day slices, '"Delhi" road accident'
+    gave 368 distinct articles against 98 (24 Dec 2026). `before` is exclusive."""
+    if slice_days < 1 or end < start:
+        raise ValueError(f"bad window: {start}..{end} in {slice_days}-day slices")
+    out, before = [], end + timedelta(days=1)
+    while before > start:
+        after = max(start, before - timedelta(days=slice_days))
+        out.append((after, before))
+        before = after
+    return out
+
+
+def rss_url(query: str, lang: str, days: int = 7,
+            window: tuple[date, date] | None = None) -> str:
+    """window (after, before) replaces the rolling when:<N>d recency filter."""
+    recency = f"after:{window[0]} before:{window[1]}" if window else f"when:{days}d"
+    qq = urllib.parse.quote(f"{query} {recency}")
     hl = HL.get(lang, "en-IN")
     return f"https://news.google.com/rss/search?q={qq}&hl={hl}&gl=IN&ceid=IN:{lang}"
 
@@ -183,6 +227,8 @@ def reset_breaker() -> None:
 
 def reset_run_state() -> None:
     """Clear per-run counters, caches and the breaker (the disk cache survives)."""
+    global _feed_giveups
+    _feed_giveups = 0
     reset_breaker()
     _resolve_cache.clear()
     for k in list(STATS):
@@ -311,14 +357,36 @@ def blocked_domain(domain: str | None, blocklist) -> bool:
     return False
 
 
-def collect(query: str, lang: str, days: int = 7, max_items: int = 30,
-            resolve: bool = True, skip=None) -> list[FeedItem]:
-    """skip: optional predicate on the item's source domain; True drops the item before
-    it is resolved (counted in STATS['blocked_outlet'])."""
-    # Google blocks feedparser's own fetcher — fetch with a browser UA, parse the text.
-    r = httpx.get(rss_url(query, lang, days), timeout=20, follow_redirects=True,
-                  headers={"User-Agent": UA})
+FEED_RETRY_WAITS_S = (20, 60)   # after a 429 on the feed itself
+FEED_GIVEUP_TRIP = 3            # queries lost to 429 before we stop waiting for the run
+_feed_giveups = 0
+
+
+def _get_feed(url: str) -> httpx.Response:
+    """GET a feed, waiting out a short 429. A backfill asks many feeds in a row and
+    Google answers some with 'Too Many Requests'; without a retry that query's articles
+    are simply missing. The wait is bounded for the whole run: once FEED_GIVEUP_TRIP
+    queries have failed after every retry, later 429s fail at once, as before."""
+    global _feed_giveups
+    waits = FEED_RETRY_WAITS_S if _feed_giveups < FEED_GIVEUP_TRIP else ()
+    for wait in (*waits, None):
+        # Google blocks feedparser's own fetcher — fetch with a browser UA, parse the text.
+        r = httpx.get(url, timeout=20, follow_redirects=True, headers={"User-Agent": UA})
+        if r.status_code != 429 or wait is None:
+            break
+        time.sleep(wait)
+    if r.status_code == 429:
+        _feed_giveups += 1
     r.raise_for_status()
+    return r
+
+
+def collect(query: str, lang: str, days: int = 7, max_items: int = 30,
+            resolve: bool = True, skip=None,
+            window: tuple[date, date] | None = None) -> list[FeedItem]:
+    """skip: optional predicate on the item's source domain; True drops the item before
+    it is resolved (counted in STATS['blocked_outlet']). window: see rss_url."""
+    r = _get_feed(rss_url(query, lang, days, window))
     feed = feedparser.parse(r.text)
     items: list[FeedItem] = []
     client = httpx.Client(follow_redirects=True, timeout=15,

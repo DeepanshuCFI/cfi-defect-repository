@@ -8,7 +8,7 @@ Identical interface either way so collectors/CLI don't branch:
 """
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pipeline.settings import DATABASE_URL, ROOT
@@ -54,6 +54,19 @@ def _to_int(v, default=0):
         return int(float(v))
     except (TypeError, ValueError):
         return default
+
+
+def _to_date(v) -> str | None:
+    """'YYYY-MM-DD' or None. The model sometimes answers a bare year ("2016"); the date column
+    refuses it, and the whole story was lost with it (seven of them on 24-25 Dec 2026)."""
+    try:
+        return date.fromisoformat(str(v).strip()[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+# the values incident.road_type allows (migrations/001_schema.sql)
+_ROAD_TYPES = {"NH", "SH", "MDR", "district", "urban_arterial", "urban_local", "rural", "unknown"}
 
 
 def _to_float(v, default=0.0):
@@ -132,7 +145,8 @@ def coerce_incident(inc: dict) -> dict:
         inc["fatalities"] = inc["injuries"] = 0
     # non-numeric confidence -> 0.0: fails the publish gate, lands in review. Honest.
     inc["extraction_confidence"] = _to_float(inc.get("extraction_confidence"))
-    inc["road_type"] = inc.get("road_type") or "unknown"
+    inc["road_type"] = inc["road_type"] if inc.get("road_type") in _ROAD_TYPES else "unknown"
+    inc["crash_date"] = _to_date(inc.get("crash_date"))
     inc["infra_implicated"] = bool(inc.get("infra_implicated"))
     return inc
 
@@ -144,7 +158,8 @@ class DBStore:
 
     def articles_by_status(self, status: str, limit: int = 100,
                            priority_terms: list[str] | None = None,
-                           weights: dict | None = None) -> list[dict]:
+                           weights: dict | None = None,
+                           state: str | None = None) -> list[dict]:
         """priority_terms: articles containing any of these sort FIRST, across the WHOLE
         queue. Without it the caller gets the oldest `limit` rows by id and can only
         re-order within that window — which silently starves the queue once the backlog
@@ -154,28 +169,31 @@ class DBStore:
 
         weights (a queue_score table) takes precedence: highest score first, oldest
         first among equals, again ranked across the whole queue in the database. Each
-        row then carries its `queue_score`."""
-        cols_sql = """select id, url, outlet_name, language, state, district, clean_text,
+        row then carries its `queue_score`.
+
+        state: only articles collected for this state (a one-state backfill)."""
+        in_state, st = (" and state = %s", (state,)) if state else ("", ())
+        cols_sql = f"""select id, url, outlet_name, language, state, district, clean_text,
                              published_at
-                      from source_article where processing_status = %s"""
+                      from source_article where processing_status = %s{in_state}"""
         with self.conn.cursor() as cur:
             if weights:
                 from pipeline.processing.queue_score import SCORE_SQL
                 cur.execute(f"""select q.* from (
                            select id, url, outlet_name, language, state, district,
                                   clean_text, published_at, {SCORE_SQL} as queue_score
-                           from source_article where processing_status = %s) q
+                           from source_article where processing_status = %s{in_state}) q
                        order by q.queue_score desc, q.id limit %s""",
-                            (weights["terms"], weights["weights"], status, limit))
+                            (weights["terms"], weights["weights"], status, *st, limit))
             elif priority_terms:
                 # strpos, not LIKE: terms are 13-language and would need % / _ escaping.
                 # Case-sensitive, matching the caller's own substring test.
                 cur.execute(cols_sql + """
                        order by (exists (select 1 from unnest(%s::text[]) as t(term)
                                          where strpos(clean_text, t.term) > 0)) desc, id
-                       limit %s""", (status, list(priority_terms), limit))
+                       limit %s""", (status, *st, list(priority_terms), limit))
             else:
-                cur.execute(cols_sql + " order by id limit %s", (status, limit))
+                cur.execute(cols_sql + " order by id limit %s", (status, *st, limit))
             cols = [d.name for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
@@ -481,10 +499,11 @@ class JsonlStore:
 
     def articles_by_status(self, status: str, limit: int = 100,
                            priority_terms: list[str] | None = None,
-                           weights: dict | None = None) -> list[dict]:
+                           weights: dict | None = None,
+                           state: str | None = None) -> list[dict]:
         out = []
         for r in self._rows:
-            if r.get("processing_status") == status:
+            if r.get("processing_status") == status and state in (None, r.get("state")):
                 rec = dict(r)
                 rec.setdefault("clean_text", rec.get("clean_text"))
                 out.append(rec)

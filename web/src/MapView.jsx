@@ -122,7 +122,7 @@ export default function MapView({ features, frame, heat, onSelect, selectedId, f
       // Arriving from Rankings (remount) or a ?h= link: land on the selected location,
       // zoomed past clustering so its dot is visible next to the open dossier.
       // Otherwise frame the covered states, not the whole country: the collector runs
-      // in three states and an all-India view makes the other twenty-five look clear.
+      // in a few states and an all-India view makes all the others look clear.
       const opening = openingFrame({
         hasFocus: !!focusRef.current, filtersActive: !!fitOnLoadRef.current,
         changedBeforeLoad: fitKeyRef.current !== mountFitKey.current, matches: featRef.current.length })

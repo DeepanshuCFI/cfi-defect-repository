@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pipeline import configload          # noqa: E402
 from pipeline.db import connect          # noqa: E402
 from pipeline.processing.score import quantile_thresholds  # noqa: E402
 from pipeline.settings import ROOT       # noqa: E402
@@ -141,27 +142,64 @@ def attach_children(incidents: list[dict], defect_rows, source_rows, labels: dic
     return incidents
 
 
+def public_facts(members: list[dict]) -> dict:
+    """What a place shows, from its published reports only (pure): the top three defects,
+    the first and last crash date, the commonest road name. The hotspot row itself is
+    built from every report there, hidden ones included."""
+    seen: dict[str, list] = {}
+    for d in (d for m in members for d in m.get("defects") or []):
+        n, conf = seen.get(d["type"], (0, 0))
+        seen[d["type"]] = [n + 1, max(conf, d.get("conf") or 0)]
+    seen.pop("no_infrastructure_defect_identified", None)
+    dates = sorted(m["date"] for m in members if m.get("date"))
+    roads = [m["road_name"] for m in members if m.get("road_name")]
+    return {"defects": sorted(seen, key=lambda t: (-seen[t][0], -seen[t][1], t))[:3],
+            "first": dates[0] if dates else None, "last": dates[-1] if dates else None,
+            "road_name": max(sorted(set(roads)), key=roads.count) if roads else None}
+
+
+def config_value(cur, key: str):
+    """One config_setting value: the DB's, or this checkout's when CONFIG_FROM_FILES=1
+    (a demo of a branch that adds a state, before main has synced it)."""
+    if configload.from_files():
+        return configload.settings().get(key)
+    cur.execute(f"select value from config_setting where key='{key}'")  # noqa: S608 — fixed keys
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def district_label(names: dict | None, state: str | None, district: str | None) -> str | None:
+    """The district's one public name (config ingestion.district_names), else as stored."""
+    per_state = (names or {}).get(state or "")
+    if not district or not isinstance(per_state, dict):
+        return district
+    return {k.lower(): v for k, v in per_state.items()}.get(district.strip().lower(), district)
+
+
+def covered_district_count(cur, states) -> int:
+    if configload.from_files():
+        return sum(1 for d in configload.districts() if d["state"] in states)
+    cur.execute("select count(*) from config_district where enabled and state = any(%s)", (states,))
+    return int(cur.fetchone()[0])
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     with connect() as conn, conn.cursor() as cur:
         # tiers are quantiles of the public score distribution (see score.py); the
         # optional config key holds the shares, never fixed cut-offs
-        cur.execute("select value from config_setting where key='priority_tier_quantiles'")
-        row = cur.fetchone()
-        quantiles = row[0] if row and isinstance(row[0], dict) and \
-            all(0 < float(v) <= 1 for v in row[0].values()) else None
+        shares = config_value(cur, "priority_tier_quantiles")
+        quantiles = shares if isinstance(shares, dict) and \
+            all(0 < float(v) <= 1 for v in shares.values()) else None
         cur.execute("""select code, label from config_defect_taxonomy""")
         labels = dict(cur.fetchall())
         # what the collector actually covers today — so the map can say it, instead of
         # letting an empty state read as a safe one (launch review, 16 Oct 2026)
-        cur.execute("select value from config_setting where key='ingestion'")
-        row = cur.fetchone()
-        states = (row[0] or {}).get("daily_states", []) if row else []
-        cur.execute("select count(*) from config_district where enabled and state = any(%s)", (states,))
-        coverage = {"states": states, "districts": int(cur.fetchone()[0])}
-        cur.execute("select value from config_setting where key='public_site'")
-        row = cur.fetchone()
-        site = public_site_settings(row[0] if row else None)
+        ingestion = config_value(cur, "ingestion") or {}
+        states, names = ingestion.get("daily_states", []), ingestion.get("district_names")
+        coverage = {"states": states, "districts": covered_district_count(cur, states)}
+        site = public_site_settings(config_value(cur, "public_site"))
+        held = set((config_value(cur, "confidence_gate") or {}).get("hold_new_states") or [])
         covered = lambda st: in_coverage(st, states, site["coverage_only"])   # noqa: E731
 
         # ---- hotspots (public members only) -> GeoJSON
@@ -183,7 +221,7 @@ def main() -> None:
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]},
                 "properties": {
-                    "id": hid, "road_name": road, "state": st, "district": dist,
+                    "id": hid, "road_name": road, "state": st, "district": district_label(names, st, dist),
                     "city": city, "incidents": n, "fatalities": fat, "injuries": inj,
                     "first": str(d0) if d0 else None, "last": str(d1) if d1 else None,
                     "defects": dom or [], "score": score,
@@ -217,6 +255,7 @@ def main() -> None:
         incidents, outside = [], {"reports": 0, "deaths": 0}
         for r in cur.fetchall():
             inc = dict(zip(cols, r))
+            inc["district"] = district_label(names, inc["state"], inc["district"])
             if not covered(inc["state"]):
                 outside["reports"] += 1
                 outside["deaths"] += inc["fatalities"] or 0
@@ -275,6 +314,8 @@ def main() -> None:
             # how precisely this location is known, and the name it is pinned to
             f["properties"]["precision"] = hotspot_precision(members)
             f["properties"]["place"] = hotspot_place(members)
+            if f["properties"]["state"] in held:      # unchecked reports lend it nothing
+                f["properties"].update(public_facts(members))
         (OUT / "hotspots.geojson").write_text(json.dumps(
             {"type": "FeatureCollection", "features": feats}, ensure_ascii=False))
 

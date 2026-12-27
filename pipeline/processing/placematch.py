@@ -20,7 +20,7 @@ matched says how precise the pin is, which is what the map must show:
     locality  the hit is, or lies inside, a named village or neighbourhood that matches
     town      the hit is a named town (the provider's "place": a town and its
               surrounding tehsil, typically tens of km across) that matches
-    highway   only a numbered highway matched: the right road, an arbitrary point on
+    highway   only a highway matched, by number or by name: the right road, an arbitrary point on
               it, so no pin at all
 
 "locality" and "town" are both shown to readers as an AREA; they are kept apart
@@ -51,6 +51,8 @@ from typing import NamedTuple
 GENERIC = frozenset("""
 road rd roads marg path street st lane gali galli highway expressway bypass byepass
 service link main mains new old upper lower north south east west central
+northeast northwest southeast southwest interchange tunnel signal red light metro
+park garden gardens enclave extension extn complex society apartment apartments
 national state district dist tehsil tahsil taluk taluka block mandal subdivision
 village villages gram gaon gaun panchayat city town township area areas locality zone
 ward sector phase colony nagar vihar puram mohalla mohallah basti tola
@@ -93,6 +95,8 @@ _WORD = re.compile(r"[a-z0-9]+")
 MIN_TOKEN = 4          # shorter words (ram, pur, new) match too much to be evidence
 SIMILAR_AT = 0.84      # sahpur ~ shahpur ~ shahapur; bilgram ~ bilgraam
 AREA_FTYPES = frozenset({"place", "locality", "neighborhood"})
+# A long road known by name instead of number: "Delhi Jaipur Highway", "Dwarka Expressway".
+_LONG_ROAD = re.compile(r"\b(highway|hwy|expressway|expwy|expy|e-way)\b", re.I)
 PRECISIONS = ("spot", "road", "locality", "town", "highway")   # the stored vocabulary
 PINNED = frozenset({"spot", "road", "locality", "town"})        # classes that carry a pin
 STREET_FTYPES = frozenset({"street", "address"})
@@ -182,6 +186,70 @@ def _matches(stated: frozenset, candidate: str | None) -> list[str]:
     return sorted(s for s in stated if any(similar(s, h) for h in cand))
 
 
+# "Saroop Nagar" is sometimes filed as a street. "Palam Flyover" is not a settlement: there
+# are two of them, 7 km apart.
+_SETTLEMENT = re.compile(r"\b(nagar|vihar|colony|village|gaon|enclave|puram|basti|kunj|garden)\b", re.I)
+_SIDE = re.compile(r"\b(?:outside|from|between|and|to|connecting|linking|via)\b")
+
+
+def named_places(location: str | None, district: str | None, state: str | None,
+                 other_towns: frozenset = frozenset()) -> list[tuple[str, set[str]]]:
+    """[(phrase, its name words)] for each place, not road, the location names, in the
+    order the article gives them. The district, state and direction words are left out."""
+    admin, out = name_tokens(state) | name_tokens(district) | {"outer", "trans"}, []
+    for part in _SEGMENT.split(_plain(location)):
+        for seg in (_SIDE.split(part) if _ROAD_WORD.search(part) else [part]):
+            words = name_tokens(seg) - admin
+            if words and not _ROAD_WORD.search(seg) and not words <= (COMMON_NAMES | other_towns):
+                out.append((" ".join(seg.split()), words))
+    return out
+
+
+def is_named_place(words: set[str], hit: dict) -> bool:
+    """Is this hit the village or neighbourhood those words name? Stricter than
+    evidence(): every word of the hit must be in the phrase, and at least two thirds of
+    the phrase in the hit, so Kalindi Kunj is not Kalindi Colony."""
+    ftype, name = (hit.get("ftype") or "").lower(), hit.get("name") or ""
+    if ftype not in ("locality", "neighborhood") and not (
+            ftype == "street" and _SETTLEMENT.search(name) and not _ROAD_WORD.search(name)):
+        return False
+    got = name_tokens(name)
+    said = [w for w in words if any(similar(w, g) for g in got)]
+    return bool(got) and all(any(similar(w, g) for w in words) for g in got) \
+        and len(said) * 3 >= len(words) * 2
+
+
+_PART_OF = re.compile(r"\b(?:industrial|area|flyover|underpass|village|main|gate|railway|toll|plaza|metro|station|bus|"
+                      r"stand|police|crossing|bridge|canal|town|gaon|opp|opposite|near|behind|outside|no|imt)\b\.?", re.I)
+
+
+def spot_phrases(location: str | None, district: str | None, state: str | None,
+                 other_towns: frozenset = frozenset()) -> list[tuple[str, set[str]]]:
+    """What to look up before settling for the middle of the town: 'IMT Manesar industrial
+    area' -> manesar, 'IFFCO Chowk flyover' -> iffco chowk. A name that is also a town in
+    another state counts only when the article calls it a village or colony."""
+    admin, out = name_tokens(state) | name_tokens(district) | {"outer", "trans"}, []
+    for part in _SEGMENT.split(_plain(location)):
+        for seg in (_SIDE.split(part) if _ROAD_WORD.search(part) else [part]):
+            phrase = " ".join(_PART_OF.sub(" ", seg).split())
+            words = name_tokens(phrase) - admin
+            if not words or _ROAD_WORD.search(phrase) or words <= COMMON_NAMES:
+                continue
+            if words <= other_towns and not _SETTLEMENT.search(seg):
+                continue
+            out.append((phrase, words))
+    return out
+
+
+def is_same_spot(words: set[str], hit: dict) -> bool:
+    """A landmark or junction filed as a street under exactly the name the article uses."""
+    name = _PART_OF.sub(" ", hit.get("name") or "")
+    got = name_tokens(name)
+    return (hit.get("ftype") or "").lower() == "street" and not _ROAD_WORD.search(name) \
+        and bool(got) and all(any(similar(w, g) for w in words) for g in got) \
+        and all(any(similar(w, g) for g in got) for w in words)
+
+
 def pinned_name(stated: Stated, hit: dict, precision: str | None) -> str:
     """The name to show for what a pin was accepted on (pure).
 
@@ -215,6 +283,13 @@ def evidence(stated: Stated, hit: dict) -> tuple[str | None, str | None]:
 
     if ftype in STREET_FTYPES:
         on_road = _matches(stated.road, name)
+        if ftype != "address" and _LONG_ROAD.search(name or "") and not near:
+            # The right road, an arbitrary point on it, exactly like NH-48: "IFFCO Chowk
+            # flyover, Delhi-Jaipur Highway" was pinned 15 km away (24 Dec 2026). It pins
+            # only where the hit lies in a village or neighbourhood the article names;
+            # otherwise the ladder goes on to the town.
+            words = on_road or _matches(stated.place, name)
+            return ("highway", words[0]) if words else (None, None)
         named = [t for t in on_road if t not in stated.weak and not _is_highway_ref(t)]
         if named:
             return ("spot" if ftype == "address" else "road"), named[0]

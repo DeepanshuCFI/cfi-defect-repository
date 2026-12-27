@@ -174,7 +174,7 @@ class _Conn:
 
 
 def _queue(n):
-    return [(i, "loc", 0, 0, True, 0.9, 0.8, "summary", "article text") for i in range(1, n + 1)]
+    return [(i, "loc", 0, 0, True, 0.9, 0.8, "summary", "article text", "Bihar") for i in range(1, n + 1)]
 
 
 def _patch_review(monkeypatch, rows, adjudicate):

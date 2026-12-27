@@ -95,6 +95,18 @@ def main() -> None:
                      starter_query_en=excluded.starter_query_en""",
                 (r["district"], r["state"], r["primary_language"], r["query_name"], r["starter_query_en"]),
             )
+        # A district the file no longer lists is retired, not deleted: old records keep
+        # their name, but it is not searched and does not count as covered. Delhi's
+        # Shahdara (abolished December 2025) would otherwise make 14 districts of 13.
+        cur.execute(
+            """update config_district d set enabled = false
+               where d.enabled and not exists (
+                 select 1 from unnest(%s::text[], %s::text[]) as f(district, state)
+                 where f.district = d.district and f.state = d.state)
+               returning d.district, d.state""",
+            ([r["district"] for r in districts], [r["state"] for r in districts]))
+        for name, st in cur.fetchall():
+            print(f"  retired district: {name}, {st}")
         for lang, cat, term in keywords:
             cur.execute(
                 """insert into config_keyword (language, category, term) values (%s,%s,%s)

@@ -40,7 +40,9 @@
     "confidence_gate": {
       "extraction_confidence_min": 0.7,
       "geocode_confidence_min": 0.6,
-      "require_infra_implicated": true
+      "require_infra_implicated": true,
+      "hold_new_states": ["Delhi", "Haryana"],
+      "_hold_note": "States whose new reports wait for a person even when the automatic check would publish them (auto_review.held_for_check), as needs_human. A held report changes nothing public: it is not joined into a published one (dedup.drop_held) and lends no label, date or road name to its place (export_public.public_facts). Owner's decision, 27 Dec 2026: the hand-checked start scored 48 of 50, the automatic check alone 33 of 50. Take a state out of the list to publish it like the others."
     },
     "cluster_epsilon_m": {
       "NH": 300,
@@ -57,11 +59,15 @@
       "date_window_days": 1,
       "spatial_window_m": 1000,
       "simhash_hamming_max": 3,
-      "same_story_states": ["Uttar Pradesh", "Bihar", "Rajasthan"],
-      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). When adding a state, read a sample of its pairs first, then run recompute --story-days once for its older records."
+      "same_story_states": ["Uttar Pradesh", "Bihar", "Rajasthan", "Delhi", "Haryana"],
+      "same_story_note": "States where rewritten reports of one event are merged by place name, date, defect and toll (dedup.is_same_story). Delhi and Haryana start with it (24 Dec 2026). Adding a state that is already public changes its counts, so that needs the owner's go and a dry run first."
+    },
+    "geocoding": {
+      "road_place_check_states": ["Delhi", "Haryana"],
+      "road_place_check_note": "States where a road pin must lie within 3 km of the village or neighbourhood the article names, or that place is used (geocode.ROAD_PLACE_KM). Other states keep their pins until the owner has seen a before and after."
     },
     "ingestion": {
-      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan"],
+      "daily_states": ["Bihar", "Uttar Pradesh", "Rajasthan", "Delhi", "Haryana"],
       "national_share_cap": 0.1,
       "rss_results_per_query": 30,
       "fetch_timeout_s": 30,
@@ -79,6 +85,60 @@
         "monsoon_months": [6, 7, 8, 9, 10],
         "monsoon": {"hi": "जलभराव", "en": "waterlogging", "mr": "पाणी साचणे"},
         "dry": {"hi": "स्ट्रीट लाइट", "en": "street lights", "mr": "पथदिवे"}
+      },
+      "state_queries": {
+        "_note": "Search lists for a state whose news is not written by district name. Delhi news says 'Delhi' or an area ('outer Delhi', Dwarka, Shahdara), almost never the revenue district: on 24 Dec 2026 the 44 district-name searches found 450 articles in 30 days, 138 of them from 'New Delhi' datelines of national stories or worse, while 14 city-wide searches found 738. replace_district_queries: the state's district searches are not run. max_per_query replaces the usual 15, because each list entry covers a whole city. year_round runs every day; monsoon or dry is added by month (see seasonal_query_term.monsoon_months).",
+        "Delhi": {
+          "replace_district_queries": true,
+          "max_per_query": 60,
+          "year_round": {
+            "en": ["\"Delhi\" road accident", "\"Delhi\" potholes", "\"Delhi\" PWD road repair",
+                   "\"Delhi\" road cave-in", "\"Delhi\" open manhole", "\"Delhi\" black spots accident",
+                   "\"Delhi\" footpath pedestrians", "\"South Delhi\" accident", "\"East Delhi\" accident",
+                   "\"West Delhi\" accident", "\"North Delhi\" accident", "\"Central Delhi\" accident",
+                   "\"Outer Delhi\" accident", "\"Shahdara\" accident", "\"Dwarka\" Delhi accident",
+                   "\"Rohini\" Delhi accident"],
+            "hi": ["\"दिल्ली\" सड़क दुर्घटना", "\"दिल्ली\" सड़क हादसा", "\"दिल्ली\" गड्ढे",
+                   "\"दिल्ली\" टूटी सड़क", "\"दिल्ली\" सड़क धंसी", "\"दिल्ली\" मैनहोल",
+                   "\"दिल्ली\" ब्लैक स्पॉट", "\"पूर्वी दिल्ली\" हादसा", "\"दक्षिणी दिल्ली\" हादसा",
+                   "\"पश्चिमी दिल्ली\" हादसा", "\"बाहरी दिल्ली\" हादसा", "\"शाहदरा\" हादसा",
+                   "\"द्वारका\" दिल्ली हादसा", "\"नजफगढ़\" सड़क"]
+          },
+          "monsoon": {"en": ["\"Delhi\" waterlogging"], "hi": ["\"दिल्ली\" जलभराव"]},
+          "dry": {"en": ["\"Delhi\" street lights"], "hi": ["\"दिल्ली\" स्ट्रीट लाइट"]}
+        },
+        "Haryana": {
+          "_note": "Haryana news IS written by district, but in Hindi script: over 15-24 Dec 2026 'हिसार' found 23 crash headlines and 'Hisar' 18, only 8 of them the same, and 'हादसा' added 41 more. So every place below is asked with every place_terms entry. Places: the 23 districts (Hansi since December 2025) and the towns papers use instead of the district: Narnaul for Mahendragarh, Bahadurgarh for Jhajjar, Ballabgarh, Manesar, Sohna.",
+          "replace_district_queries": true,
+          "max_per_query": 40,
+          "places": {
+            "hi": ["अंबाला", "भिवानी", "चरखी दादरी", "फरीदाबाद", "फतेहाबाद", "गुरुग्राम", "हांसी", "हिसार",
+                   "झज्जर", "जींद", "कैथल", "करनाल", "कुरुक्षेत्र", "महेंद्रगढ़", "नूंह", "पलवल", "पंचकूला",
+                   "पानीपत", "रेवाड़ी", "रोहतक", "सिरसा", "सोनीपत", "यमुनानगर",
+                   "नारनौल", "बहादुरगढ़", "बल्लभगढ़", "मानेसर", "सोहना"],
+            "en": ["Ambala", "Bhiwani", "Charkhi Dadri", "Faridabad", "Fatehabad", "Gurugram", "Gurgaon", "Hansi",
+                   "Hisar", "Jhajjar", "Jind", "Kaithal", "Karnal", "Kurukshetra", "Mahendragarh", "Nuh",
+                   "Palwal", "Panchkula", "Panipat", "Rewari", "Rohtak", "Sirsa", "Sonipat", "Yamunanagar"]
+          },
+          "place_terms": {
+            "year_round": {"hi": ["सड़क दुर्घटना", "हादसा", "गड्ढे", "टूटी सड़क"], "en": ["road accident"]},
+            "monsoon": {"hi": ["जलभराव"]},
+            "dry": {"hi": ["स्ट्रीट लाइट"]}
+          },
+          "year_round": {
+            "en": ["\"Haryana\" road accident", "\"Haryana\" potholes", "\"Haryana\" black spots accident",
+                   "\"Gurugram\" potholes", "\"Gurgaon\" potholes", "\"Faridabad\" potholes",
+                   "\"Panchkula\" potholes", "\"Sonipat\" potholes", "\"Ambala\" potholes",
+                   "\"Karnal\" potholes", "\"Gurugram\" road cave-in"],
+            "hi": ["\"हरियाणा\" सड़क हादसा", "\"हरियाणा\" गड्ढे", "\"हरियाणा\" ब्लैक स्पॉट",
+                   "\"हरियाणा\" मैनहोल"]
+          }
+        }
+      },
+      "district_names": {
+        "_note": "One display name per district: state -> {name found in records: official name}. Applied when the public files are written, so 'Gurgaon' and 'Gurugram' are one place in the filter and the rankings. Records keep what the article said.",
+        "Haryana": {"Gurgaon": "Gurugram", "Mewat": "Nuh", "Sonepat": "Sonipat", "Yamuna Nagar": "Yamunanagar",
+                    "Dadri": "Charkhi Dadri", "Mahendergarh": "Mahendragarh", "Bahadurgarh": "Jhajjar"}
       }
     },
     "models": {
@@ -97,8 +157,8 @@
       "adjudication_new_allowance": 30,
       "adjudication_reserve_floor": 0.15,
       "adjudication_reserve_cap": 0.5,
-      "_cli_budget_note": "NOTIONAL runaway guard for LLM_BACKEND=cli, not a bill. The meter charges a fixed weight of 20k input tokens per call (about $0.0675 with the output), so this figure divided by that is the day's CALL COUNT: 40.0 ~= 590 calls a day, split between reading articles and judging records. Raised from 20.0 (about 297 calls) on 20 Nov 2026 on the owner's go, after lean calls cut real use to about 3,800 tokens a call (run #171); 590 calls is roughly a third of the tokens 297 calls took before. The subscription's own rate limit is the real backstop, and the job has a 360-minute cap.",
-      "llm_budget_usd_per_day_cli": 40.0
+      "_cli_budget_note": "NOTIONAL runaway guard for LLM_BACKEND=cli, not a bill. The meter charges a fixed weight of 20k input tokens per call (about $0.0675 with the output), so this figure divided by that is the day's CALL COUNT: 50.7 ~= 750 calls a day, split between reading articles and judging records. Raised from 20.0 (about 297 calls) on 20 Nov 2026 on the owner's go, after lean calls cut real use to about 3,800 tokens a call (run #171); 590 calls is roughly a third of the tokens 297 calls took before. Raised from 40.0 (about 590 calls) on 27 Dec 2026 on the owner's go, for Delhi and Haryana. The subscription's own rate limit is the real backstop, and the job has a 360-minute cap.",
+      "llm_budget_usd_per_day_cli": 50.7
     },
     "public_site": {
       "_note": "What the public site shows beyond the data itself (scripts/export_public.py). coverage_only: only covered states appear on the site and in its headline numbers. repeat_crash_flag: the red 'Repeat crashes' flag, withdrawn 16 Nov 2026 after the location audit.",

@@ -22,6 +22,7 @@ a persistent file cache. Mapbox cache keys are namespaced "mb|" so stale Nominat
 misses (cached None) never mask a Mapbox hit.
 """
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -31,7 +32,7 @@ from functools import lru_cache
 import httpx
 
 from pipeline.processing import placematch
-from pipeline.settings import MAPBOX_TOKEN, ROOT
+from pipeline.settings import GEOCODER_CONTACT, MAPBOX_TOKEN, ROOT
 
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 MAPBOX = "https://api.mapbox.com/search/geocode/v6/forward"
@@ -58,7 +59,9 @@ MAPBOX_CANDIDATES = 5          # the first answer is often the generic one; look
 # geocode_method (18 Jul, caught by the audit), once on this column (1 Aug, caught only
 # because a repair happened to write the column by hand the same day).
 QUALIFIERS = frozenset({"unanchored", "stateless_hit", "districtless_hit", "wide_area"})
-UA = "CrashfreeIndia-DefectRepo/0.1 (road-safety research; contact: deepanshu@crashfreeindia.org)"
+# A generic client name: no person's address goes out with every lookup. A contact, if
+# the owner wants one sent, is theirs to set (GEOCODER_CONTACT in .env).
+UA = "road-defect-geocoder/0.1" + (f" (contact: {GEOCODER_CONTACT})" if GEOCODER_CONTACT else "")
 CACHE_PATH = ROOT / "data" / "geocode_cache.json"
 INDIA_BBOX = (6.0, 68.0, 37.6, 97.5)   # lat_min, lon_min, lat_max, lon_max
 
@@ -70,6 +73,8 @@ _STATE_ALIASES = {
     "odisha": {"odisha", "orissa"},
     "uttarakhand": {"uttarakhand", "uttaranchal"},
     "puducherry": {"puducherry", "pondicherry"},
+    "delhi": {"delhi", "new delhi", "nct of delhi", "delhi ncr", "delhi (nct)",
+              "national capital territory of delhi"},
 }
 
 # Districts India has renamed. Without these a district guard REJECTS correct pins:
@@ -82,9 +87,65 @@ _DISTRICT_ALIASES = {
     "prayagraj": {"prayagraj", "allahabad"},
     "ayodhya": {"ayodhya", "faizabad"},
     "gurugram": {"gurugram", "gurgaon"},
+    "nuh": {"nuh", "mewat"},
+    "sonipat": {"sonipat", "sonepat"},
+    "yamunanagar": {"yamunanagar", "yamuna nagar"},
+    "hansi": {"hansi", "hisar"},                  # carved out of Hisar in December 2025
+    "charkhi dadri": {"charkhi dadri", "dadri"},
     "bengaluru urban": {"bengaluru urban", "bangalore urban", "bengaluru", "bangalore"},
     "mysuru": {"mysuru", "mysore"},
 }
+
+# Delhi's district names do not name one thing. The government redrew 11 revenue
+# districts into 13 in December 2025 (Shahdara went; Old Delhi, Central North and Outer
+# North came), the geocoder still answers with the old 11 (1,218 cached Delhi hits,
+# 24 Dec 2026), and news uses police and everyday areas: "outer Delhi", "Dwarka", or
+# just "Delhi". Compared name for name, the district guard rejects correct pins.
+# So: what the article says -> the geocoder districts that can be the same place. It is
+# used only to reject a hit on the wrong side of the city; the name-evidence rule still
+# decides whether the place itself matches, and nothing here is ever displayed.
+# A name that means the whole city accepts any Delhi district, as no district would.
+_DELHI_WHOLE_CITY = frozenset({"delhi", "new delhi", "delhi ncr", "nct of delhi", "ncr"})
+_DELHI_AREAS = {
+    "central delhi": {"central delhi", "new delhi", "north delhi"},
+    "central north delhi": {"north delhi", "north west delhi", "central delhi"},
+    "old delhi": {"central delhi", "north delhi"},
+    "north delhi": {"north delhi", "north west delhi", "north east delhi", "central delhi"},
+    "outer north delhi": {"north delhi", "north west delhi", "west delhi"},
+    "outer delhi": {"north delhi", "north west delhi", "west delhi", "south west delhi"},
+    "rohini": {"north west delhi", "north delhi"},
+    "north west delhi": {"north west delhi", "north delhi", "west delhi"},
+    "north east delhi": {"north east delhi", "shahdara"},
+    "shahdara": {"shahdara", "east delhi", "north east delhi"},
+    "east delhi": {"east delhi", "shahdara", "north east delhi"},
+    "south east delhi": {"south east delhi", "south delhi"},
+    "south delhi": {"south delhi", "south east delhi", "south west delhi", "new delhi"},
+    "south west delhi": {"south west delhi", "west delhi", "south delhi", "new delhi"},
+    "dwarka": {"south west delhi", "west delhi"},
+    "west delhi": {"west delhi", "south west delhi", "north west delhi"},
+}
+_COMPASS = re.compile(r"\b(north|south)(east|west)\b")      # "Southeast Delhi" -> "south east delhi"
+_DELHI_GEOCODER_DISTRICTS = frozenset({"new delhi"}).union(*_DELHI_AREAS.values())
+
+
+# Delhi has a Dwarka and a Ghazipur of its own, both big. They are weak evidence only
+# where the word can mean the district in Gujarat or Uttar Pradesh.
+_DELHI_OWN_NAMES = frozenset({"dwarka", "ghazipur"})
+
+
+def _other_towns(admin_state: str | None) -> frozenset:
+    towns = _district_towns()
+    return towns - _DELHI_OWN_NAMES if admin_state and _state_ok("Delhi", admin_state) else towns
+
+
+def _delhi_district_ok(got: str, exp: str) -> bool:
+    """Both names lower-case, any ' district' suffix already gone."""
+    got, exp = (_COMPASS.sub(r"\1 \2", " ".join(x.replace("-", " ").split())) for x in (got, exp))
+    if got not in _DELHI_GEOCODER_DISTRICTS:
+        return False
+    # "North West" alone, as papers write it, is the Delhi district: the hit is in Delhi
+    return exp in _DELHI_WHOLE_CITY or got in (
+        _DELHI_AREAS.get(exp) or _DELHI_AREAS.get(f"{exp} delhi") or ())
 
 
 def _load_cache() -> dict:
@@ -309,7 +370,7 @@ def _district_ok(got_district: str, expected_district: str | None) -> bool:
     for canon, aliases in _DISTRICT_ALIASES.items():
         if exp in aliases and got in aliases:
             return True
-    return False
+    return _delhi_district_ok(got, exp)
 
 
 _coord_re = re.compile(r"(\d{1,2}\.\d{3,})[,\s]+(\d{2,3}\.\d{3,})")
@@ -350,6 +411,56 @@ def _variants(loc: str, road: str | None, city: str | None,
     return uniq
 
 
+ROAD_PLACE_KM = 3.0            # how far a road pin may lie from the place the article names
+
+
+def _km(a: dict, b: dict) -> float:
+    return (((a["lat"] - b["lat"]) * 111.0) ** 2
+            + ((a["lon"] - b["lon"]) * 111.0 * math.cos(math.radians(a["lat"]))) ** 2) ** 0.5
+
+
+def _place_check(state: str | None) -> bool:
+    from pipeline import configload
+    on = configload.settings().get("geocoding", {}).get("road_place_check_states") or []
+    return (state or "").strip().lower() in {s.lower() for s in on}
+
+
+def _named_place_hit(location: str, district: str | None, state: str | None) -> dict | None:
+    """The first village or neighbourhood the location names that the map knows, in the
+    right state and district."""
+    tail = ", ".join(x for x in (district, state) if x)
+    for phrase, words in placematch.named_places(location, district, state,
+                                                 _other_towns(state))[:3]:
+        for hit in _candidates(f"{phrase}, {tail}" if tail else phrase):
+            if (_in_india(hit["lat"], hit["lon"]) and _state_ok(hit["state"], state)
+                    and _district_ok(hit.get("district", ""), district)
+                    and placematch.is_named_place(words, hit)):
+                return hit
+    return None
+
+
+def _spot_hit(location: str, district: str | None, state: str | None,
+              town: str = "") -> dict | None:
+    """The village, neighbourhood or junction the article names, when the map gave only the
+    town. Two of that name more than ROAD_PLACE_KM apart: no telling which, so None."""
+    tail = ", ".join(x for x in (district, state) if x)
+    for phrase, words in placematch.spot_phrases(location, district, state,
+                                                 _other_towns(state))[:3]:
+        if words <= placematch.name_tokens(town):
+            continue                            # the town again, not a spot in it
+        hits = [h for h in _candidates(f"{phrase}, {tail}" if tail else phrase)
+                if _in_india(h["lat"], h["lon"]) and _state_ok(h["state"], state)
+                and (h["state"] or "").strip() and _district_ok(h.get("district", ""), district)
+                and (h.get("district") or "").strip()]
+        for test in (placematch.is_named_place, placematch.is_same_spot):
+            found = [h for h in hits if test(words, h)]
+            if found:
+                if all(_km(found[0], h) <= ROAD_PLACE_KM for h in found[1:]):
+                    return found[0]
+                break
+    return None
+
+
 NO_PIN = {"lat": None, "lon": None, "geocode_confidence": None, "geocode_method": None,
           "geocode_qualifier": None, "display_name": None,
           "geocode_precision": None, "geocode_match": None}
@@ -376,7 +487,7 @@ def geocode(location_text: str, road_name: str | None = None,
     # hit. Unanchored results are capped below the publish bar (fail closed).
     anchored = bool((admin_state or "").strip() or (admin_district or "").strip())
     stated = placematch.stated_names(location_text, road_name, admin_city,
-                                     admin_district, admin_state, _district_towns())
+                                     admin_district, admin_state, _other_towns(admin_state))
     highway_only = None
     for query, method, _rung_conf in _variants(location_text, road_name, admin_city,
                                                admin_district, admin_state):
@@ -395,6 +506,21 @@ def geocode(location_text: str, road_name: str | None = None,
                 # remember it, keep descending: a later rung may place the village
                 highway_only = highway_only or (hit.get("name") or word)
                 continue
+            if precision == "road" and _place_check(admin_state):
+                # A city has several Phirni Roads, and Mathura Road runs 15 km. When the
+                # article also names a neighbourhood, a road pin far from it is the wrong
+                # road or the wrong end of it (24 Dec 2026: Karala, 11 km off).
+                place = _named_place_hit(location_text, admin_district, admin_state)
+                if place and _km(place, hit) > ROAD_PLACE_KM:
+                    hit, precision, word = place, "locality", place["name"]
+                    lat, lon = hit["lat"], hit["lon"]
+            if precision == "town" and _place_check(admin_state):
+                # The middle of the town, though the article names the spot: 25 Dec 2026,
+                # IFFCO Chowk and IMT Manesar both went to the centre of Gurugram.
+                spot = _spot_hit(location_text, admin_district, admin_state, hit.get("name") or "")
+                if spot:
+                    hit, precision, word = spot, "locality", spot["name"]
+                    lat, lon = hit["lat"], hit["lon"]
             conf = PRECISION_CONF[precision]
             # NOTE: geocode_method is CHECK-constrained to a controlled vocabulary — the
             # guard signal goes in geocode_qualifier, never as a method suffix (that bug
@@ -424,6 +550,13 @@ def geocode(location_text: str, road_name: str | None = None,
                     "geocode_precision": precision,
                     "geocode_match": (placematch.pinned_name(stated, hit, precision)
                                       or word or "")[:120]}
+    spot = _spot_hit(location_text, admin_district, admin_state) \
+        if admin_district and _place_check(admin_state) else None
+    if spot:
+        return {"lat": spot["lat"], "lon": spot["lon"], "geocode_confidence": PRECISION_CONF["locality"],
+                "geocode_method": "landmark_district", "geocode_qualifier": None,
+                "display_name": spot["display"], "geocode_precision": "locality",
+                "geocode_match": spot["name"][:120]}
     if highway_only:
         return {**NO_PIN, "geocode_precision": "highway", "geocode_match": highway_only[:120]}
     return dict(NO_PIN)

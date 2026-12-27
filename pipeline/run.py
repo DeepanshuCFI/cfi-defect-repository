@@ -291,12 +291,19 @@ def collect_district(d: dict, store, args) -> dict:
     skip = (lambda dom: rss.blocked_domain(dom, blocked)) if blocked else None
     # the second defect query slot follows the season (waterlogging Jun-Oct, lighting otherwise)
     season = rss.seasonal_term(ing.get("seasonal_query_term"), d.get("primary_language"), date.today().month)
-    for query, lang in rss.build_queries(d, kw, max_lang_terms=args.lang_terms, season_term=season):
+    # a state with its own search list arrives with its queries already built (state_row)
+    queries = d["_queries"] if "_queries" in d else rss.build_queries(
+        d, kw, max_lang_terms=args.lang_terms, season_term=season)
+    max_items = d.get("_max_per_query") or args.max_per_query
+    # a dated backfill asks each query once per slice; the daily run asks it once
+    asks = [(q, lang, {"window": w} if w else {}) for q, lang in queries
+            for w in (getattr(args, "windows", None) or [None])]
+    for query, lang, when in asks:
         stats["queries"] += 1
         try:
             before_blocked = rss.STATS.get("blocked_outlet", 0)
             items = rss.collect(query, lang, days=args.days,
-                                max_items=args.max_per_query, resolve=True, skip=skip)
+                                max_items=max_items, resolve=True, skip=skip, **when)
             stats["blocked"] += rss.STATS.get("blocked_outlet", 0) - before_blocked
         except Exception as e:
             print(f"  WARN rss failed [{query}]: {e}")
@@ -359,6 +366,21 @@ def collect_district(d: dict, store, args) -> dict:
     return stats
 
 
+def state_row(state: str, ing: dict, month: int) -> dict | None:
+    """The one collection row for a state with its own search list, or None (pure).
+
+    It carries no district: a city-wide search says nothing about where in the city the
+    story is, and the extractor reads that from the article."""
+    queries, entry = rss.state_queries(
+        ing.get("state_queries"), state, month,
+        (ing.get("seasonal_query_term") or {}).get("monsoon_months"))
+    if not queries:
+        return None
+    return {"state": state, "district": None, "primary_language": "mixed",
+            "_queries": queries, "_max_per_query": entry.get("max_per_query"),
+            "_replace": bool(entry.get("replace_district_queries"))}
+
+
 def cmd_collect(args) -> None:
     store = get_store(force_jsonl=args.jsonl)
     try:
@@ -385,8 +407,19 @@ def cmd_collect(args) -> None:
             rows = [r for r in rows if r["state"].lower() == args.state.lower()]
         if not rows:
             raise SystemExit("no matching district/state in config_districts_master")
+        start = getattr(args, "date_from", None)
+        if start:
+            end = getattr(args, "date_to", None) or date.today()
+            args.windows = rss.date_windows(start, end, args.slice_days)
+            print(f"dated backfill {start}..{end}: {len(args.windows)} slice(s) per query")
+        own = None
+        if args.state and not args.district:
+            own = state_row(rows[0]["state"], configload.settings().get("ingestion", {}) or {},
+                            date.today().month)
+            if own and own["_replace"]:
+                rows = []
         skipped = 0
-        if not args.district and not getattr(args, "all_districts", False) and not args.jsonl:
+        if rows and not args.district and not getattr(args, "all_districts", False) and not args.jsonl:
             # cadence by recent yield (see district_cadence); --all-districts bypasses it
             from pipeline.db import connect
             with connect() as conn, conn.cursor() as cur:
@@ -403,10 +436,14 @@ def cmd_collect(args) -> None:
             print(f"cadence: {len(due)} of {len(rows)} district(s) due today; "
                   f"{skipped} lower-yield district(s) wait for their turn")
             rows = due
-        print(f"collecting {len(rows)} district(s), window {args.days}d…")
+        if own:
+            print(f"{own['state']}: own search list, {len(own['_queries'])} queries"
+                  + (" in place of its district searches" if own["_replace"] else ""))
+            rows = [own, *rows]
+        print(f"collecting {len(rows)} place(s), window {args.days}d…")
         total: dict = {}
         for d in rows:
-            print(f"\n== {d['district']}, {d['state']} ({d['primary_language']})"
+            print(f"\n== {d['district'] or 'whole state'}, {d['state']} ({d['primary_language']})"
                   + (f" [every {d['_cadence']} days]" if d.get("_cadence", 1) > 1 else ""))
             d_args = argparse.Namespace(**vars(args))
             d_args.days = max(args.days, d.get("_cadence", 1))   # the window covers the gap
@@ -1275,6 +1312,12 @@ def main() -> None:
     c.add_argument("--gdelt", help="comma-separated langs, e.g. en,hi")
     c.add_argument("--timespan", default="1d", help="GDELT timespan (e.g. 1d, 12h)")
     c.add_argument("--days", type=int, default=7, help="RSS recency window")
+    c.add_argument("--from", dest="date_from", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                   help="backfill: collect articles dated from this day (replaces --days)")
+    c.add_argument("--to", dest="date_to", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                   help="backfill: last day, inclusive (default today)")
+    c.add_argument("--slice-days", type=int, default=5,
+                   help="backfill: ask each query once per this many days")
     c.add_argument("--max-per-query", type=int, default=30)
     c.add_argument("--lang-terms", type=int, default=3)
     c.add_argument("--delay", type=float, default=2.0, help="per-domain fetch delay (s)")

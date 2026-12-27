@@ -95,7 +95,7 @@ def _run(monkeypatch, tmp_path, n, **kw):
 def test_export_query_count_does_not_grow_with_the_incident_table(monkeypatch, tmp_path):
     small, _ = _run(monkeypatch, tmp_path, 3)
     big, data = _run(monkeypatch, tmp_path, 300)
-    assert len(big.calls) == len(small.calls) <= 9, (len(small.calls), len(big.calls))
+    assert len(big.calls) == len(small.calls) <= 10, (len(small.calls), len(big.calls))
     assert len(data) == 300
     assert data[7]["defects"] == [{"type": "potholes_or_broken_surface",
                                    "label": "Potholes / broken surface",

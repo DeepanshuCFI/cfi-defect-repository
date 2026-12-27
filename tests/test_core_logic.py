@@ -1607,7 +1607,7 @@ def test_collect_skips_blocked_outlets_before_resolving(monkeypatch):
            '</channel></rss>')
 
     class _Resp:
-        text = xml
+        text, status_code = xml, 200
         def raise_for_status(self): pass
     monkeypatch.setattr(_rss.httpx, "get", lambda *a, **kw: _Resp())
     resolved = []

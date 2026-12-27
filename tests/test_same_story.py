@@ -8,6 +8,7 @@ from datetime import date
 
 import pytest
 
+from pipeline.fetch import is_block_page
 from pipeline.processing import dedup
 
 D = date(2026, 12, 21)
@@ -25,6 +26,7 @@ HAMDARD = rec("near Hamdard Red Light, Sangam Vihar, Delhi", "Mehrauli Badarpur 
 
 @pytest.mark.parametrize("other,dist", [
     (rec("Near Hamdard Junction, Mehrauli-Badarpur Road, Sangam Vihar, South Delhi", crash=D, f=6, i=30), 1800),
+    (rec("near Hamdard traffic signal, MB Road, Sangam Vihar, south Delhi", f=8, i=30), 400),        # no date
     (rec("MB Road near Hamdard Red Light, Sangam Vihar", crash=D, f=8, i=36), None),                 # no pin
     (rec("MB Road, Sangam Vihar, Delhi", crash=D, f=0, i=5), 1500),                                  # first report
     (rec("near Sangam Vihar, Hamdard junction, South Delhi", crash=date(2026, 11, 9), f=7, i=36), 900)])  # date misread
@@ -270,4 +272,11 @@ def test_the_rule_is_on_only_for_states_whose_pairs_were_read():
     import json
     import pathlib
     cfg = json.loads((pathlib.Path(__file__).parent.parent / "config/config_settings.json").read_text())
-    assert cfg["settings"]["dedup"]["same_story_states"] == ["Uttar Pradesh", "Bihar", "Rajasthan"]
+    assert cfg["settings"]["dedup"]["same_story_states"] == ["Uttar Pradesh", "Bihar", "Rajasthan", "Delhi", "Haryana"]
+
+
+def test_refusal_pages_are_not_articles():
+    assert is_block_page("Access Denied\nYou don't have permission to access \"http://x/city/delhi-bus-accident\"")
+    assert is_block_page("Checking your browser\nThis is a one-time check") and not is_block_page("")
+    assert not is_block_page("Access denied to residents as road caves in. " + "Officials said. " * 120)
+    assert not is_block_page("Eight people were killed after a bus hit pedestrians in Delhi.")
